@@ -1,7 +1,7 @@
-import * as R from './rules.js';
-import { THEMES } from './themes.js';
-import { PORTRAITS } from './portraits.js';
-import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js';
+import * as R from './rules.js?v=3';
+import { THEMES } from './themes.js?v=3';
+import { PORTRAITS } from './portraits.js?v=3';
+import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js?v=3';
 
 const $ = (s) => document.querySelector(s);
 const screen = $('#screen'), bar = $('#bar'), sheet = $('#sheet');
