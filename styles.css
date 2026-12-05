@@ -92,8 +92,8 @@ h1 { font-size: 34px; line-height: 1.1; } h2 { font-size: 22px; }
 .act .name { flex: 1; padding-left: 18px; } .act .val { opacity: .6; padding-right: 14px; }
 .act .go { border-left: 1px solid var(--divider); padding: 0 18px; font-family: var(--df); }
 .act.on { background: var(--s2); }
-.topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 3; background: var(--bg); padding: calc(8px + env(safe-area-inset-top)) 18px 8px; border-bottom: 1px solid var(--divider); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.topbar .tabs { flex: 1; min-width: 0; }
+.topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 3; background: var(--bg); padding: calc(8px + env(safe-area-inset-top)) 18px 0; border-bottom: 1px solid var(--divider); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.topbar .tabs { flex: 1; min-width: 0; border-bottom: 0; align-self: flex-end; margin-bottom: -1px; }
 .topbar .tabs button { min-height: 44px; }
 #screen:has(.topbar) { padding-top: calc(80px + env(safe-area-inset-top)); }
 
@@ -162,3 +162,4 @@ html[data-slide="up"]::view-transition-new(root) { animation: slide-up .34s cubi
 html[data-slide="down"]::view-transition-old(root) { animation: slide-down .28s ease-in forwards; z-index: 1; }
 @keyframes slide-up { from { transform: translateY(100%); } }
 @keyframes slide-down { to { transform: translateY(100%); } }
+.topbar .circle { margin-bottom: 8px; }
