@@ -46,6 +46,7 @@ function applyTheme() {
   const vars = { bg: t.bg, s1: t.surface1, s2: t.surface2, divider: t.divider, text: t.text, positive: t.positive, caution: t.caution, critical: t.critical,
     onfill: onFill(t), df: `"${t.displayFamily}"`, bf: `"${t.bodyFamily}"`, dw: t.displayWeight, bw: t.bodyWeight, radius: t.cornerRadius + 'px',
     pill: t.pillRadius + 'px', case: t.uppercase ? 'uppercase' : 'none', track: t.letterSpacingEm + 'em', outline: t.outlineWidth + 'px' };
+  for (const tone of ['positive', 'caution', 'critical']) vars['on-' + tone] = labelOn(t[tone]);
   for (const [k, v] of Object.entries(vars)) document.documentElement.style.setProperty('--' + k, v);
   document.documentElement.style.colorScheme = lum(t.text) > lum(t.bg) ? 'dark' : 'light';
 }
@@ -74,12 +75,14 @@ const panicNote = (stress) => `Panic check passes ${Math.max(0, 20 - stress) * 5
 const vitalMax = (c, key) => ({ health: c.maxHealth, wounds: c.maxWounds, stress: R.MAX_STRESS })[key];
 const vitalTone = (c, key, value) => (key === 'wounds' ? R.woundsTone(value, c.maxWounds) : R.ratioTone(value, vitalMax(c, key), key === 'stress'));
 function vital(c, key, label) {
-  const value = c[key], max = vitalMax(c, key), tone = vitalTone(c, key, value);
-  return `<div class="vital" data-key="${key}"><div class="head"><span>${label}</span>
-   <input class="num vnum ${tone}" inputmode="numeric" maxlength="2" value="${value}" data-vital="${key}" enterkeyhint="done" aria-label="${label}, type a value"><span class="max">/ ${max}</span></div>
-   <div class="track"><output class="bubble" hidden></output>
-   <div class="meter" data-drag="${key}" role="slider" tabindex="0" aria-label="${label}" aria-valuemin="${key === 'stress' ? R.MIN_STRESS : 0}" aria-valuemax="${max}" aria-valuenow="${value}">
-   <div class="fill ${tone}" style="width:${Math.min(100, (value / max) * 100)}%"></div></div></div>
+  const value = c[key], max = vitalMax(c, key), tone = vitalTone(c, key, value), pct = Math.min(100, (value / max) * 100);
+  // Two copies of the text: one for the empty part of the bar, one clipped to the fill in a color that reads on it.
+  return `<div class="vital" data-key="${key}"><div class="track"><output class="bubble" hidden></output>
+   <div class="meter ${tone}" data-drag="${key}" style="--pct:${pct}%">
+   <div class="slider" role="slider" tabindex="0" data-nudge="${key}" aria-label="${label}" aria-valuemin="${key === 'stress' ? R.MIN_STRESS : 0}" aria-valuemax="${max}" aria-valuenow="${value}"></div>
+   <div class="fill ${tone}"></div>
+   <div class="inbar"><span class="name">${label}</span><input class="num vnum ${tone}" inputmode="numeric" maxlength="2" value="${value}" data-vital="${key}" enterkeyhint="done" aria-label="${label}, type a value"><span class="max">/ ${max}</span></div>
+   <div class="inbar over" aria-hidden="true"><span class="name">${label}</span><span class="num vnum">${value}</span><span class="max">/ ${max}</span></div></div></div>
    ${key === 'stress' ? `<p class="small note" style="margin-top:6px">${panicNote(value)}</p>` : ''}</div>`;
 }
 /** Redraws one bar without rebuilding the screen. */
@@ -90,10 +93,12 @@ function paintVital(key, value) {
   const input = el.querySelector('input');
   input.value = value;
   input.className = `num vnum ${tone}`;
-  const fill = el.querySelector('.fill');
-  fill.className = `fill ${tone}`;
-  fill.style.width = Math.min(100, (value / max) * 100) + '%';
-  el.querySelector('.meter').setAttribute('aria-valuenow', value);
+  el.querySelector('.fill').className = `fill ${tone}`;
+  const meter = el.querySelector('.meter');
+  meter.className = `meter ${tone}`;
+  meter.style.setProperty('--pct', Math.min(100, (value / max) * 100) + '%');
+  el.querySelector('.over .num').textContent = value;
+  el.querySelector('.slider').setAttribute('aria-valuenow', value);
   const note = el.querySelector('.note');
   if (note) note.textContent = panicNote(value);
 }
@@ -105,16 +110,23 @@ let drag = null;
 document.addEventListener('pointerdown', (e) => {
   const meter = e.target.closest('[data-drag]');
   if (!meter || !active() || drag || e.button > 0) return;
+  // While a number is being typed, touches on it belong to the text field.
+  if (e.target.matches('input') && document.activeElement === e.target) return;
   if (document.activeElement?.matches('[data-vital]')) document.activeElement.blur();
   const key = meter.dataset.drag;
   drag = { meter, key, id: e.pointerId, x: e.clientX, from: active()[key], to: active()[key], moved: false };
-  meter.setPointerCapture?.(e.pointerId);
 });
 document.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return;
   const dx = e.clientX - drag.x;
   if (!drag.moved && Math.abs(dx) < 6) return;
-  drag.moved = true;
+  if (!drag.moved) {
+    // Capture only once it is a drag, so a plain tap on the number still opens the keyboard.
+    drag.meter.setPointerCapture?.(drag.id);
+    // A mouse focuses the field on press: drop that focus without changing the value.
+    if (document.activeElement?.matches('[data-vital]')) { document.activeElement.blur(); paintVital(drag.key, drag.from); }
+    drag.moved = true;
+  }
   const width = drag.meter.clientWidth;
   drag.to = clampVital(drag.key, drag.from + Math.round((dx / width) * vitalMax(active(), drag.key)));
   paintVital(drag.key, drag.to);
@@ -138,7 +150,7 @@ document.addEventListener('pointerup', (e) => endDrag(e, true));
 // The browser cancels the pointer when the page starts scrolling instead.
 document.addEventListener('pointercancel', (e) => endDrag(e, false));
 document.addEventListener('keydown', (e) => {
-  const key = e.target.dataset?.drag;
+  const key = e.target.dataset?.nudge;
   const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
   if (!key || !by) return;
   e.preventDefault();
@@ -325,7 +337,9 @@ function render() {
   const flow = ui.view === 'create' || ui.view === 'picker' || ui.view === 'done';
   screen.className = ui.view === 'create' ? 'flow' : '';
   screen.innerHTML = screens[ui.view]();
-  bar.innerHTML = ui.view === 'create' ? actionBar() : flow ? '' : tabBar();
+  const panic = ui.view === 'play' && !!active();
+  screen.classList.toggle('with-panic', panic);
+  bar.innerHTML = ui.view === 'create' ? actionBar() : flow ? '' : (panic ? '<button class="panic" data-act="open-roll" data-arg="panic">PANIC</button>' : '') + tabBar();
   window.scrollTo(0, page === lastPage ? y : 0);
   if ($('.carousel')) $('.carousel').scrollLeft = x;
   lastPage = page;
