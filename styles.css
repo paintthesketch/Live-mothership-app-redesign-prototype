@@ -67,13 +67,18 @@ h1 { font-size: 34px; line-height: 1.1; } h2 { font-size: 22px; }
 .placeholder { display: grid; place-items: center; font-size: 28px; opacity: .6; }
 
 .vital .head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 8px; font-size: 16px; }
-.vital .head b { font-size: 24px; } .vital .head span:first-child { opacity: .7; flex: 1; } .vital .head .max { opacity: .55; }
+.vital .head b { font-size: 24px; } .vnum { width: 3ch; min-height: 44px; text-align: right; background: transparent; border: 0; border-radius: 8px; font-size: 24px; font-weight: 700; }
+.vnum:focus { background: var(--s2); }
+.vital .head { align-items: center; }
+.vital .head span:first-child { opacity: .7; flex: 1; } .vital .head .max { opacity: .55; }
 .meter { position: relative; height: 60px; background: var(--s1); border-radius: var(--radius); overflow: hidden; border: var(--outline) solid var(--text); }
+.track { position: relative; }
+.meter { touch-action: pan-y; cursor: ew-resize; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.bubble { position: absolute; bottom: calc(100% + 8px); transform: translateX(-50%); z-index: 2; min-width: 56px; text-align: center; padding: 8px 12px; border-radius: var(--radius); background: var(--text); color: var(--onfill); font: var(--dw) 22px var(--df), system-ui; pointer-events: none; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+.bubble[hidden] { display: none; }
 .fill { position: absolute; inset: 0 auto 0 0; transition: width .18s; }
+.meter .fill { transition: none; }
 .fill.positive { background: var(--positive); } .fill.caution { background: var(--caution); } .fill.critical { background: var(--critical); }
-.meter button { position: absolute; top: 0; bottom: 0; width: 72px; font-size: 24px; }
-.meter button span { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--bg); color: var(--text); line-height: 1; }
-.meter .minus { left: 0; } .meter .plus { right: 0; }
 .act { display: flex; align-items: stretch; min-height: 60px; width: 100%; text-align: left; overflow: hidden; }
 .act > span { display: flex; align-items: center; }
 .act .name { flex: 1; padding-left: 18px; } .act .val { opacity: .6; padding-right: 14px; }

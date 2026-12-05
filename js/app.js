@@ -70,14 +70,81 @@ const empty = (title) => `<h1>${title}</h1><div class="card"><h2>No character ye
   <div class="row">${btn('new', '+ Create character')}</div></div>`;
 
 // ---------- Screens ----------
-function vital(c, key, label, max, tone, note = '') {
-  const value = c[key];
-  return `<div class="vital"><div class="head"><span>${label}</span><b class="num ${tone}">${value}</b><span class="max">/ ${max}</span></div>
-   <div class="meter"><div class="fill ${tone}" style="width:${Math.min(100, (value / max) * 100)}%"></div>
-   <button class="minus" data-act="step" data-arg="${key}" data-by="-1" aria-label="Lower ${label}"><span>−</span></button>
-   <button class="plus" data-act="step" data-arg="${key}" data-by="1" aria-label="Raise ${label}"><span>+</span></button></div>
-   ${note ? `<p class="small" style="margin-top:6px">${note}</p>` : ''}</div>`;
+const panicNote = (stress) => `Panic check passes ${Math.max(0, 20 - stress) * 5}%`;
+const vitalMax = (c, key) => ({ health: c.maxHealth, wounds: c.maxWounds, stress: R.MAX_STRESS })[key];
+const vitalTone = (c, key, value) => (key === 'wounds' ? R.woundsTone(value, c.maxWounds) : R.ratioTone(value, vitalMax(c, key), key === 'stress'));
+function vital(c, key, label) {
+  const value = c[key], max = vitalMax(c, key), tone = vitalTone(c, key, value);
+  return `<div class="vital" data-key="${key}"><div class="head"><span>${label}</span>
+   <input class="num vnum ${tone}" inputmode="numeric" maxlength="2" value="${value}" data-vital="${key}" enterkeyhint="done" aria-label="${label}, type a value"><span class="max">/ ${max}</span></div>
+   <div class="track"><output class="bubble" hidden></output>
+   <div class="meter" data-drag="${key}" role="slider" tabindex="0" aria-label="${label}" aria-valuemin="${key === 'stress' ? R.MIN_STRESS : 0}" aria-valuemax="${max}" aria-valuenow="${value}">
+   <div class="fill ${tone}" style="width:${Math.min(100, (value / max) * 100)}%"></div></div></div>
+   ${key === 'stress' ? `<p class="small note" style="margin-top:6px">${panicNote(value)}</p>` : ''}</div>`;
 }
+/** Redraws one bar without rebuilding the screen. */
+function paintVital(key, value) {
+  const el = $(`.vital[data-key="${key}"]`);
+  if (!el) return;
+  const c = active(), max = vitalMax(c, key), tone = vitalTone(c, key, value);
+  const input = el.querySelector('input');
+  input.value = value;
+  input.className = `num vnum ${tone}`;
+  const fill = el.querySelector('.fill');
+  fill.className = `fill ${tone}`;
+  fill.style.width = Math.min(100, (value / max) * 100) + '%';
+  el.querySelector('.meter').setAttribute('aria-valuenow', value);
+  const note = el.querySelector('.note');
+  if (note) note.textContent = panicNote(value);
+}
+const clampVital = (key, value) => { const copy = { ...active() }; R.setVital(copy, key, value); return copy[key]; };
+
+// ---------- Dragging a bar ----------
+// The drag is relative: the value moves with the finger, so touching a bar never makes it jump.
+let drag = null;
+document.addEventListener('pointerdown', (e) => {
+  const meter = e.target.closest('[data-drag]');
+  if (!meter || !active() || drag || e.button > 0) return;
+  if (document.activeElement?.matches('[data-vital]')) document.activeElement.blur();
+  const key = meter.dataset.drag;
+  drag = { meter, key, id: e.pointerId, x: e.clientX, from: active()[key], to: active()[key], moved: false };
+  meter.setPointerCapture?.(e.pointerId);
+});
+document.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.x;
+  if (!drag.moved && Math.abs(dx) < 6) return;
+  drag.moved = true;
+  const width = drag.meter.clientWidth;
+  drag.to = clampVital(drag.key, drag.from + Math.round((dx / width) * vitalMax(active(), drag.key)));
+  paintVital(drag.key, drag.to);
+  const change = drag.to - drag.from;
+  const bubble = drag.meter.parentElement.querySelector('.bubble');
+  bubble.hidden = false;
+  bubble.textContent = change > 0 ? `+${change}` : change < 0 ? `−${-change}` : '±0';
+  const box = drag.meter.getBoundingClientRect();
+  bubble.style.left = Math.min(Math.max(e.clientX - box.left, 32), box.width - 32) + 'px';
+});
+function endDrag(e, keep) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const { meter, key, from, to, moved } = drag;
+  drag = null;
+  meter.parentElement.querySelector('.bubble').hidden = true;
+  if (!moved) return;
+  if (keep) { R.setVital(active(), key, to); save(); }
+  paintVital(key, keep ? to : from);
+}
+document.addEventListener('pointerup', (e) => endDrag(e, true));
+// The browser cancels the pointer when the page starts scrolling instead.
+document.addEventListener('pointercancel', (e) => endDrag(e, false));
+document.addEventListener('keydown', (e) => {
+  const key = e.target.dataset?.drag;
+  const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+  if (!key || !by) return;
+  e.preventDefault();
+  R.setVital(active(), key, active()[key] + by); save(); paintVital(key, active()[key]);
+});
+
 const actRow = (arg, name, value) =>
   `<button class="act" data-act="open-roll" data-arg="${esc(arg)}"><span class="name">${esc(name)}</span><span class="val">${value}</span><span class="go">Roll</span></button>`;
 
@@ -92,9 +159,9 @@ const screens = {
     return `<div class="compact row">${portrait(c.portrait, 'p48')}<div><div class="display" style="font-size:20px">${esc(c.name)}</div><div class="small">${R.cap(c.characterClass)}</div></div></div>
     <div>${portrait(c.portrait)}<h1 style="margin-top:18px;padding:0 18px">${esc(c.name)}</h1><p class="sub" style="padding:0 18px">${R.cap(c.characterClass)}</p></div>
     <div class="stack" style="gap:20px">
-      ${vital(c, 'health', 'Health', c.maxHealth, R.ratioTone(c.health, c.maxHealth))}
-      ${vital(c, 'wounds', 'Wounds', c.maxWounds, R.woundsTone(c.wounds, c.maxWounds))}
-      ${vital(c, 'stress', 'Stress', R.MAX_STRESS, R.ratioTone(c.stress, R.MAX_STRESS, true), `Panic check passes ${Math.max(0, 20 - c.stress) * 5}%`)}
+      ${vital(c, 'health', 'Health')}
+      ${vital(c, 'wounds', 'Wounds')}
+      ${vital(c, 'stress', 'Stress')}
     </div>
     <div class="stack"><div class="label">Stat checks</div>${R.STATS.map((s) => actRow('stat:' + s, R.cap(s), c.stats[s])).join('')}</div>
     <div class="stack"><div class="label">Saves</div>${R.SAVES.map((s) => actRow('save:' + s, R.cap(s), c.saves[s])).join('')}${actRow('panic', 'Panic', 'd20')}</div>
@@ -367,7 +434,6 @@ const actions = {
   go: (arg) => go(arg),
   new: () => { if (data.draft?.healthDie && !confirm('Start over? The character you were making will be discarded.')) return go('create'); startDraft(); },
   theme: (arg) => change(() => { data.themeId = arg; applyTheme(); }),
-  step: (arg, el) => change(() => R.setVital(active(), arg, active()[arg] + Number(el.dataset.by))),
   select: (arg) => change(() => { data.activeId = arg; }),
   delete: (arg) => {
     const c = data.characters.find((x) => x.id === arg);
@@ -455,7 +521,8 @@ document.addEventListener('focusout', (e) => {
   const c = active();
   const tone = { health: () => R.ratioTone(c.health, c.maxHealth), wounds: () => R.woundsTone(c.wounds, c.maxWounds),
     stress: () => R.ratioTone(c.stress, R.MAX_STRESS, true) }[key];
-  if (tone) el.className = `num ${tone()}`;
+  if ($('.vital')) paintVital(key, c[key]);
+  else if (tone) el.className = `num ${tone()}`;
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-vital], [data-name], #name')) e.target.blur(); });
 document.addEventListener('submit', (e) => {
