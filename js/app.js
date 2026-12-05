@@ -1,7 +1,7 @@
-import * as R from './rules.js?v=8';
-import { THEMES } from './themes.js?v=8';
-import { PORTRAITS } from './portraits.js?v=8';
-import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js?v=8';
+import * as R from './rules.js?v=9';
+import { THEMES } from './themes.js?v=9';
+import { PORTRAITS } from './portraits.js?v=9';
+import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js?v=9';
 
 const $ = (s) => document.querySelector(s);
 const screen = $('#screen'), bar = $('#bar'), sheet = $('#sheet');
@@ -72,8 +72,9 @@ const empty = (title) => `${header()}<h1>${title}</h1><div class="card"><h2>No c
 
 // ---------- Screens ----------
 // The character page covers the tab bar. Its header switches Play and Sheet, and closes back to the list.
-const header = () => `<header class="topbar">${tabs('go', [['play', 'Play'], ['sheet', 'Sheet']], ui.view)}
-  <button class="circle" data-act="close-character" aria-label="Close">×</button></header>`;
+const header = (c) => `<header class="topbar">${tabs('go', [['play', 'Play'], ['sheet', 'Sheet']], ui.view)}
+  <button class="circle" data-act="close-character" aria-label="Close">×</button>
+  ${c ? `<div class="compact">${portrait(c.portrait, 'p40')}<span class="display">${esc(c.name)}</span></div>` : ''}</header>`;
 const panicNote = (stress) => `Panic check passes ${Math.max(0, 20 - stress) * 5}%`;
 const vitalMax = (c, key) => ({ health: c.maxHealth, wounds: c.maxWounds, stress: R.MAX_STRESS })[key];
 const vitalTone = (c, key, value) => (key === 'wounds' ? R.woundsTone(value, c.maxWounds) : R.ratioTone(value, vitalMax(c, key), key === 'stress'));
@@ -171,7 +172,7 @@ const screens = {
     const c = active();
     if (!c) return empty('Play');
     const weapons = R.weaponsOf(c);
-    return `${header()}
+    return `${header(c)}
     <div>${portrait(c.portrait)}<h1 style="margin-top:18px;padding:0 18px">${esc(c.name)}</h1><p class="sub" style="padding:0 18px">${R.cap(c.characterClass)}</p></div>
     <div class="stack" style="gap:20px">
       ${vital(c, 'health', 'Health')}
@@ -189,7 +190,7 @@ const screens = {
     if (!c) return empty('Sheet');
     const edit = (key, label, max, tone = '', value = c[key]) =>
       `<label class="tile"><span>${label}</span><input class="num ${tone}" inputmode="numeric" maxlength="${key === 'credits' ? 6 : 2}" value="${value}" data-vital="${key}" enterkeyhint="done">${max !== null ? `<span class="cap">of ${max}</span>` : ''}</label>`;
-    return `${header()}
+    return `${header(c)}
     <div class="stack center"><button data-act="pick" data-arg="character" aria-label="Change portrait" style="width:50%">${portrait(c.portrait)}</button>
       <input class="nameedit display" data-name value="${esc(c.name)}" style="font-size:${nameSize(c.name)}px" maxlength="40" aria-label="Character name" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><p class="small">${R.cap(c.characterClass)}</p></div>
     <div class="stack"><div class="grid g3">
@@ -350,6 +351,7 @@ function render() {
   if ($('.carousel')) $('.carousel').scrollLeft = x;
   lastPage = page;
   ui.popped = false;
+  onScroll();
 }
 
 // ---------- Panic ----------
@@ -428,6 +430,13 @@ function openWound() {
   if (!sheet.open) sheet.showModal();
   sheet.scrollTop = 0;
 }
+
+// The small portrait and name show under the header once the big name has scrolled behind it.
+function onScroll() {
+  const bar = $('.compact'), name = $('#screen h1, #screen .nameedit');
+  if (bar && name) bar.classList.toggle('show', name.getBoundingClientRect().bottom <= $('.topbar').getBoundingClientRect().bottom);
+}
+window.addEventListener('scroll', onScroll, { passive: true });
 
 // ---------- Roll sheet ----------
 function kindFrom(arg, c) {
