@@ -1,7 +1,7 @@
-import * as R from './rules.js?v=5';
-import { THEMES } from './themes.js?v=5';
-import { PORTRAITS } from './portraits.js?v=5';
-import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js?v=5';
+import * as R from './rules.js?v=6';
+import { THEMES } from './themes.js?v=6';
+import { PORTRAITS } from './portraits.js?v=6';
+import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js?v=6';
 
 const $ = (s) => document.querySelector(s);
 const screen = $('#screen'), bar = $('#bar'), sheet = $('#sheet');
@@ -67,10 +67,13 @@ const segments = (act, options, current) =>
   `<div class="segments">${options.map(([v, l]) => `<button data-act="${act}" data-arg="${v}" aria-pressed="${v === current}">${l}</button>`).join('')}</div>`;
 const tabs = (act, options, current) =>
   `<div class="tabs" role="tablist">${options.map(([v, l]) => `<button role="tab" data-act="${act}" data-arg="${v}" aria-selected="${v === current}">${l}</button>`).join('')}</div>`;
-const empty = (title) => `<h1>${title}</h1><div class="card"><h2>No character yet</h2><p class="small">Create a character to start playing.</p>
+const empty = (title) => `${header(null)}<h1>${title}</h1><div class="card"><h2>No character yet</h2><p class="small">Create a character to start playing.</p>
   <div class="row">${btn('new', '+ Create character')}</div></div>`;
 
 // ---------- Screens ----------
+// Fixed header with the way back to the character list. The name appears once the portrait has scrolled away.
+const header = (c) => `<header class="topbar"><button class="back" data-act="characters">‹ Characters</button>
+  ${c ? `<div class="compact">${portrait(c.portrait, 'p32')}<span class="display">${esc(c.name)}</span></div>` : ''}</header>`;
 const panicNote = (stress) => `Panic check passes ${Math.max(0, 20 - stress) * 5}%`;
 const vitalMax = (c, key) => ({ health: c.maxHealth, wounds: c.maxWounds, stress: R.MAX_STRESS })[key];
 const vitalTone = (c, key, value) => (key === 'wounds' ? R.woundsTone(value, c.maxWounds) : R.ratioTone(value, vitalMax(c, key), key === 'stress'));
@@ -168,7 +171,7 @@ const screens = {
     const c = active();
     if (!c) return empty('Play');
     const weapons = R.weaponsOf(c);
-    return `<div class="compact row">${portrait(c.portrait, 'p48')}<div><div class="display" style="font-size:20px">${esc(c.name)}</div><div class="small">${R.cap(c.characterClass)}</div></div></div>
+    return `${header(c)}
     <div>${portrait(c.portrait)}<h1 style="margin-top:18px;padding:0 18px">${esc(c.name)}</h1><p class="sub" style="padding:0 18px">${R.cap(c.characterClass)}</p></div>
     <div class="stack" style="gap:20px">
       ${vital(c, 'health', 'Health')}
@@ -186,7 +189,7 @@ const screens = {
     if (!c) return empty('Sheet');
     const edit = (key, label, max, tone = '', value = c[key]) =>
       `<label class="tile"><span>${label}</span><input class="num ${tone}" inputmode="numeric" maxlength="${key === 'credits' ? 6 : 2}" value="${value}" data-vital="${key}" enterkeyhint="done">${max !== null ? `<span class="cap">of ${max}</span>` : ''}</label>`;
-    return `<div class="row"><div class="grow"></div><button class="chip" data-act="go" data-arg="characters">Characters</button></div>
+    return `${header(c)}
     <div class="stack center"><button data-act="pick" data-arg="character" aria-label="Change portrait" style="width:50%">${portrait(c.portrait)}</button>
       <input class="nameedit display" data-name value="${esc(c.name)}" style="font-size:${nameSize(c.name)}px" maxlength="40" aria-label="Character name" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><p class="small">${R.cap(c.characterClass)}</p></div>
     <div class="stack"><div class="grid g3">
@@ -210,7 +213,7 @@ const screens = {
   },
 
   characters() {
-    return `<div class="row"><button class="circle" data-act="go" data-arg="sheet" aria-label="Back">‹</button><h1>Characters</h1></div>
+    return `<div class="row"><button class="circle" data-act="go" data-arg="${ui.from ?? 'sheet'}" aria-label="Back">‹</button><h1>Characters</h1></div>
     <div class="stack">${data.characters.map((c) => `<div class="card"><div class="row">${portrait(c.portrait, 'p64')}<div class="grow"><h2>${esc(c.name)}</h2>
       <div class="small">${R.cap(c.characterClass)}</div><div class="small">Health ${c.health}/${c.maxHealth} · Wounds ${c.wounds}/${c.maxWounds} · Stress ${c.stress}</div></div></div>
       <div class="row"><button class="chip ${c.id === data.activeId ? 'on' : ''}" data-act="select" data-arg="${c.id}">${c.id === data.activeId ? 'Active' : 'Select'}</button>
@@ -328,7 +331,7 @@ function actionBar() {
 const ICONS = { play: '<path d="M7 5l12 7-12 7z"/>', sheet: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M6 16h6M15 9h3M15 13h3"/>',
   theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor"/>' };
 const tabBar = () => {
-  const current = ui.view === 'characters' ? 'sheet' : ui.view;
+  const current = ui.view === 'characters' ? ui.from ?? 'sheet' : ui.view;
   return `<nav class="tabbar">${['play', 'sheet', 'theme'].map((t) => `<button data-act="go" data-arg="${t}" ${current === t ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[t]}</svg>${R.cap(t)}</button>`).join('')}</nav>`;
 };
 
@@ -532,6 +535,7 @@ function setPortrait(ref) {
 
 const actions = {
   go: (arg) => go(arg),
+  characters: () => { ui.from = ui.view; go('characters'); },
   new: () => { if (data.draft?.healthDie && !confirm('Start over? The character you were making will be discarded.')) return go('create'); startDraft(); },
   theme: (arg) => change(() => { data.themeId = arg; applyTheme(); }),
   select: (arg) => change(() => { data.activeId = arg; }),
