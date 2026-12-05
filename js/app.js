@@ -1,0 +1,436 @@
+import * as R from './rules.js';
+import { THEMES } from './themes.js';
+import { PORTRAITS } from './portraits.js';
+
+const $ = (s) => document.querySelector(s);
+const screen = $('#screen'), bar = $('#bar'), sheet = $('#sheet');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+// ---------- Saved state ----------
+const KEY = 'mothership-companion-v1';
+let data = { characters: [], activeId: null, themeId: 'S02', draft: null, step: 1 };
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY));
+  if (saved && Array.isArray(saved.characters)) data = { ...data, ...saved };
+} catch {
+  // Keep the unreadable copy instead of overwriting it.
+  try { localStorage.setItem(KEY + '-unreadable', localStorage.getItem(KEY)); } catch {}
+}
+let warned = false;
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(data)); return true; }
+  catch {
+    if (!warned) { warned = true; alert('This browser could not save. Changes will be lost when you close the page.'); }
+    return false;
+  }
+}
+const active = () => data.characters.find((c) => c.id === data.activeId) ?? null;
+
+// view: play | sheet | characters | theme | create | picker | done
+const ui = { view: 'play', roll: null, pickFor: null, doneId: null, popped: false };
+
+// ---------- Theme ----------
+function lum(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+const contrast = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+const theme = () => THEMES.find((t) => t.id === data.themeId) ?? THEMES[0];
+const onFill = (t) => (contrast(t.onFillRaw, t.text) >= contrast(t.bg, t.text) ? t.onFillRaw : t.bg);
+const labelOn = (fill) => [onFill(theme()), theme().text, theme().bg].sort((a, b) => contrast(b, fill) - contrast(a, fill))[0];
+function applyTheme() {
+  const t = theme();
+  const vars = { bg: t.bg, s1: t.surface1, s2: t.surface2, divider: t.divider, text: t.text, positive: t.positive, caution: t.caution, critical: t.critical,
+    onfill: onFill(t), df: `"${t.displayFamily}"`, bf: `"${t.bodyFamily}"`, dw: t.displayWeight, bw: t.bodyWeight, radius: t.cornerRadius + 'px',
+    pill: t.pillRadius + 'px', case: t.uppercase ? 'uppercase' : 'none', track: t.letterSpacingEm + 'em', outline: t.outlineWidth + 'px' };
+  for (const [k, v] of Object.entries(vars)) document.documentElement.style.setProperty('--' + k, v);
+  document.documentElement.style.colorScheme = lum(t.text) > lum(t.bg) ? 'dark' : 'light';
+}
+
+// ---------- Pieces ----------
+function portrait(ref, cls = '') {
+  if (!ref) return `<div class="portrait placeholder ${cls}" aria-hidden="true">?</div>`;
+  const src = ref.startsWith('data:image/') ? ref : `assets/portraits/${ref}.jpg`;
+  return `<img class="portrait ${cls}" src="${esc(src)}" alt="" loading="lazy">`;
+}
+const btn = (act, label, cls = 'primary', extra = '') => `<button class="btn ${cls}" data-act="${act}" ${extra}>${label}</button>`;
+const check = (act, arg, label, checked, tag = '', cls = '') =>
+  `<button class="check ${cls}" role="checkbox" aria-checked="${checked}" data-act="${act}" data-arg="${esc(arg)}" ${cls ? 'disabled' : ''}>
+   <span class="box">${checked ? '✓' : ''}</span><span class="grow">${esc(label)}</span><em>${esc(tag)}</em></button>`;
+const tile = (label, value, caption, cls = '') =>
+  `<div class="tile"><span>${label}</span><div class="num ${cls}">${value ?? '—'}</div>${caption !== undefined ? `<span class="cap">${caption}</span>` : ''}</div>`;
+const segments = (act, options, current) =>
+  `<div class="segments">${options.map(([v, l]) => `<button data-act="${act}" data-arg="${v}" aria-pressed="${v === current}">${l}</button>`).join('')}</div>`;
+const tabs = (act, options, current) =>
+  `<div class="tabs" role="tablist">${options.map(([v, l]) => `<button role="tab" data-act="${act}" data-arg="${v}" aria-selected="${v === current}">${l}</button>`).join('')}</div>`;
+const empty = (title) => `<h1>${title}</h1><div class="card"><h2>No character yet</h2><p class="small">Create a character to start playing.</p>
+  <div class="row">${btn('new', '+ Create character')}</div></div>`;
+
+// ---------- Screens ----------
+function vital(c, key, label, max, tone, note = '') {
+  const value = c[key];
+  return `<div class="vital"><div class="head"><span>${label}</span><b class="num ${tone}">${value}</b><span class="max">/ ${max}</span></div>
+   <div class="meter"><div class="fill ${tone}" style="width:${Math.min(100, (value / max) * 100)}%"></div>
+   <button class="minus" data-act="step" data-arg="${key}" data-by="-1" aria-label="Lower ${label}"><span>−</span></button>
+   <button class="plus" data-act="step" data-arg="${key}" data-by="1" aria-label="Raise ${label}"><span>+</span></button></div>
+   ${note ? `<p class="small" style="margin-top:6px">${note}</p>` : ''}</div>`;
+}
+const actRow = (arg, name, value) =>
+  `<button class="act" data-act="open-roll" data-arg="${esc(arg)}"><span class="name">${esc(name)}</span><span class="val">${value}</span><span class="go">Roll</span></button>`;
+
+const screens = {
+  play() {
+    const c = active();
+    if (!c) return empty('Play');
+    const weapons = R.weaponsOf(c);
+    return `<div class="compact row">${portrait(c.portrait, 'p48')}<div><div class="display" style="font-size:20px">${esc(c.name)}</div><div class="small">${R.cap(c.characterClass)}</div></div></div>
+    <div>${portrait(c.portrait)}<h1 style="margin-top:18px;padding:0 18px">${esc(c.name)}</h1><p class="sub" style="padding:0 18px">${R.cap(c.characterClass)}</p></div>
+    <div class="stack" style="gap:20px">
+      ${vital(c, 'health', 'Health', c.maxHealth, R.ratioTone(c.health, c.maxHealth))}
+      ${vital(c, 'wounds', 'Wounds', c.maxWounds, R.woundsTone(c.wounds, c.maxWounds))}
+      ${vital(c, 'stress', 'Stress', R.MAX_STRESS, R.ratioTone(c.stress, R.MAX_STRESS, true), `Panic check passes ${Math.max(0, 20 - c.stress) * 5}%`)}
+    </div>
+    <div class="stack"><div class="label">Stat checks</div>${R.STATS.map((s) => actRow('stat:' + s, R.cap(s), c.stats[s])).join('')}</div>
+    <div class="stack"><div class="label">Saves</div>${R.SAVES.map((s) => actRow('save:' + s, R.cap(s), c.saves[s])).join('')}${actRow('panic', 'Panic', 'd20')}</div>
+    <div class="stack"><div class="label">Attack</div>${weapons.length ? weapons.map((w) => actRow('attack:' + w.name, w.name, w.dice)).join('') : '<p class="small" style="padding-left:4px">No weapons. Add one from the Sheet.</p>'}</div>`;
+  },
+
+  sheet() {
+    const c = active();
+    if (!c) return empty('Sheet');
+    const edit = (key, label, max, tone = '') =>
+      `<label class="tile"><span>${label}</span><input class="num ${tone}" inputmode="numeric" maxlength="${key === 'credits' ? 6 : 2}" value="${c[key]}" data-vital="${key}" enterkeyhint="done">${max !== null ? `<span class="cap">of ${max}</span>` : ''}</label>`;
+    return `<div class="row"><div class="grow"></div><button class="chip" data-act="go" data-arg="characters">Characters</button></div>
+    <div class="stack center"><button data-act="pick" data-arg="character" aria-label="Change portrait" style="width:50%">${portrait(c.portrait)}</button>
+      <button data-act="rename"><h1 style="font-size:40px">${esc(c.name)}</h1></button><p class="small">${R.cap(c.characterClass)}</p></div>
+    <div class="stack"><div class="grid g3">
+      ${edit('health', 'Health', c.maxHealth, R.ratioTone(c.health, c.maxHealth))}
+      ${edit('wounds', 'Wounds', c.maxWounds, R.woundsTone(c.wounds, c.maxWounds))}
+      ${edit('stress', 'Stress', R.MAX_STRESS, R.ratioTone(c.stress, R.MAX_STRESS, true))}</div>
+      <p class="small center">Tap a value to type a new one</p></div>
+    <div class="stack"><div class="label">Stats</div><div class="grid g2">${R.STATS.map((s) => tile(R.cap(s), c.stats[s])).join('')}</div></div>
+    <div class="stack"><div class="label">Saves</div><div class="grid g3">${R.SAVES.map((s) => tile(R.cap(s), c.saves[s])).join('')}</div></div>
+    <div class="stack"><div class="label">Skills</div>${c.skills.map((s) => `<div class="check"><span class="grow">${esc(s.name)}</span><em>${R.TIER[s.bonus]} +${s.bonus}</em></div>`).join('')}</div>
+    <div class="stack"><div class="label">Loadout</div>
+      ${c.gear.map((g, i) => { const item = R.parseGear(g); return `<div class="item"><span class="grow">${esc(item.name)}</span><span class="detail">${item.detail}</span>
+        <button class="circle" data-act="remove-gear" data-arg="${i}" aria-label="Remove ${esc(item.name)}">×</button></div>`; }).join('') || '<p class="small" style="padding-left:4px">Nothing yet.</p>'}
+      <form class="row" data-form="gear"><input class="field" name="item" placeholder="Add item" maxlength="60" autocomplete="off"><button class="chip">Add</button></form>
+      ${c.trinket ? `<p class="small">Trinket: ${esc(c.trinket)} · Patch: ${esc(c.patch)}</p>` : ''}</div>
+    <div class="stack"><div class="label">Resolve and credits</div><div class="grid g2">${edit('resolve', 'Resolve', null)}${edit('credits', 'Credits', null)}</div></div>`;
+  },
+
+  characters() {
+    return `<div class="row"><button class="circle" data-act="go" data-arg="sheet" aria-label="Back">‹</button><h1>Characters</h1></div>
+    <div class="stack">${data.characters.map((c) => `<div class="card"><div class="row">${portrait(c.portrait, 'p64')}<div class="grow"><h2>${esc(c.name)}</h2>
+      <div class="small">${R.cap(c.characterClass)}</div><div class="small">Health ${c.health}/${c.maxHealth} · Wounds ${c.wounds}/${c.maxWounds} · Stress ${c.stress}</div></div></div>
+      <div class="row"><button class="chip ${c.id === data.activeId ? 'on' : ''}" data-act="select" data-arg="${c.id}">${c.id === data.activeId ? 'Active' : 'Select'}</button>
+      <div class="grow"></div><button class="chip" data-act="delete" data-arg="${c.id}">Delete</button></div></div>`).join('') || '<p class="small">No characters yet.</p>'}</div>
+    <div class="row">${btn('new', '+ New character')}</div>`;
+  },
+
+  theme() {
+    return `<div><h1 style="font-size:40px">Theme</h1><p class="sub">Pick a look for the whole app. Your choice follows you to every screen.</p></div>
+    <div class="grid g2" style="gap:12px">${THEMES.map((t) => `<button class="theme" data-act="theme" data-arg="${t.id}" aria-pressed="${t.id === data.themeId}"
+      style="background:${t.bg};color:${t.text};border:${t.id === data.themeId ? `3px solid ${theme().text}` : `1px solid ${t.divider}`}">
+      <span><span style="display:block;font:${t.displayWeight} 19px '${t.displayFamily}'">${esc(t.name)}${t.id === data.themeId ? ' ✓' : ''}</span>
+      <span style="font:${t.bodyWeight} 12px '${t.bodyFamily}';opacity:.7">${esc(t.displayFamily)}</span></span>
+      <span class="swatches">${[t.surface1, t.surface2, t.positive, t.critical].map((x) => `<i style="background:${x}"></i>`).join('')}</span></button>`).join('')}</div>`;
+  },
+
+  create() {
+    const d = data.draft, step = data.step;
+    const head = `<div><div class="row" style="margin-bottom:12px"><button class="circle" data-act="back" aria-label="Back">‹</button><span class="grow small">New character</span><button class="ghost" style="width:auto" data-act="cancel">Cancel</button></div>
+      <div class="steps">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= step ? 'on' : ''}"></i>`).join('')}</div>
+      <p class="small">Step ${step} of 5 · ${['Roll', 'Class', 'Skills', 'Gear', 'Finish'][step - 1]}</p></div>`;
+    return head + steps[step - 1](d);
+  },
+
+  picker() {
+    const section = (title, dune) => `<div class="stack"><div class="label">${title}</div><div class="library">${PORTRAITS.filter((p) => p.dune === dune)
+      .map((p) => `<button data-act="choose-portrait" data-arg="${p.id}" aria-label="${esc(p.label)}">${portrait(p.id)}</button>`).join('')}</div></div>`;
+    return `<div class="row"><button class="circle" data-act="close-picker" aria-label="Back">‹</button><span class="small">Choose portrait</span></div>
+    <div><h1>Pick a face</h1><p class="sub">Choose a crew portrait or add your own.</p></div>
+    <label class="card"><h2>Upload an image</h2><span class="small">Photo Library, Take Photo or Choose File</span><input type="file" accept="image/*" data-upload></label>
+    ${section('Retro crew', false)}`;
+  },
+
+  done() {
+    const c = data.characters.find((x) => x.id === ui.doneId);
+    return `<div class="stack center" style="margin-top:40px"><p class="label">Ready to play</p><div style="width:220px">${portrait(c.portrait)}</div>
+    <h1>${esc(c.name)}</h1><p class="small">${R.cap(c.characterClass)}</p></div>
+    <div class="row">${btn('new', 'Create another', 'secondary')}${btn('go', 'Done', 'primary', 'data-arg="play"')}</div>`;
+  },
+};
+
+const numbers = (d) => {
+  const pop = ui.popped ? 'pop' : '';
+  const delta = (n) => (n ? `<b class="${n > 0 ? 'positive' : 'critical'}">${n > 0 ? '+' : '−'}${Math.abs(n)}</b>` : '');
+  return { pop, delta };
+};
+
+const steps = [
+  (d) => {
+    const { pop } = numbers(d);
+    const raw = (pair, add) => (pair ? `${pair[0]} + ${pair[1]} + ${add}` : '');
+    return `<div><h1 style="font-size:30px">Roll your numbers</h1><p class="sub">Stats, saves and health in one go. Stats are 2d10 + 25, saves are 2d10 + 10, health is 1d10 + 10.</p></div>
+    <div class="stack"><div class="label">Stats</div><div class="grid g4 ${pop}">${R.STATS.map((s) => tile(R.cap(s), d.statDice ? d.statDice[s][0] + d.statDice[s][1] + 25 : null, raw(d.statDice?.[s], 25))).join('')}</div></div>
+    <div class="stack"><div class="label">Saves</div><div class="grid g3 ${pop}">${R.SAVES.map((s) => tile(R.cap(s), d.saveDice ? d.saveDice[s][0] + d.saveDice[s][1] + 10 : null, raw(d.saveDice?.[s], 10))).join('')}</div></div>
+    <div class="stack"><div class="label">Starting condition</div><div class="grid g3 ${pop}">
+      ${tile('Health', d.healthDie ? `${R.maxHealth(d)} / ${R.maxHealth(d)}` : null, d.healthDie ? `${d.healthDie} + 10` : '')}
+      ${tile('Wounds', `0 / ${R.maxWounds(d)}`, 'starts at 0')}${tile('Stress', '2 / 20', 'minimum 2')}</div></div>`;
+  },
+  (d) => {
+    const { delta } = numbers(d);
+    const flex = d.characterClass ? R.CLASSES[d.characterClass].flex : 0;
+    return `<div><h1 style="font-size:30px">Choose a class</h1><p class="sub">Your class adjusts your numbers, sets how you handle Stress, and decides your starting skills.</p></div>
+    <div class="stack">${Object.entries(R.CLASSES).map(([name, k]) => `<button class="card ${d.characterClass === name ? 'selected' : ''}" data-act="class" data-arg="${name}" aria-pressed="${d.characterClass === name}">
+      <h2>${R.cap(name)}${d.characterClass === name ? ' ✓' : ''}</h2><span class="small">${k.trauma}</span><span class="tags">${k.tags.map((t) => `<span>${t}</span>`).join('')}</span></button>`).join('')}</div>
+    ${flex ? `<div class="card"><h2 style="font-size:18px">Which stat ${flex < 0 ? 'takes the −10' : 'gets the +5'}?</h2>${segments('flex', R.STATS.map((s, i) => [s, ['STR', 'SPD', 'INT', 'CMB'][i]]), d.flexStat)}</div>` : ''}
+    <div class="stack"><div class="label">Your numbers</div>
+      <div class="grid g4">${R.STATS.map((s) => tile(R.cap(s), R.finalStat(d, s), delta(R.statModifier(d, s)))).join('')}</div>
+      <div class="grid g3">${R.SAVES.map((s) => tile(R.cap(s), R.finalSave(d, s), delta(R.saveModifier(d, s)))).join('')}</div>
+      <div class="card"><span>Health ${R.maxHealth(d)} / ${R.maxHealth(d)} · Wounds 0 / ${R.maxWounds(d)} · Stress 2 / 20</span></div></div>`;
+  },
+  (d) => {
+    const q = R.quota(d), cls = d.characterClass;
+    const owned = new Set(R.granted(d).map((s) => s.name));
+    const sub = cls === 'scientist' ? 'Your Master skill brings its prerequisites with it. Add 1 Trained skill of your own.'
+      : cls === 'teamster' ? 'Class skills are locked in. Add 1 Trained and 1 Expert skill.'
+      : 'Class skills are locked in. Take 1 Expert or 2 Trained bonus skills. Experts need a prerequisite you hold.';
+    const trained = () => `<div><div class="label"><span>Trained · +10</span><span>${d.trained.length} of ${q.trained} chosen</span></div>${R.TRAINED.filter((n) => !owned.has(n))
+      .map((n) => { const on = d.trained.includes(n); return check('trained', n, n, on, '+10', on || d.trained.length < q.trained ? '' : 'full'); }).join('')}</div>`;
+    const expert = () => `<div><div class="label"><span>Expert · +15</span><span>${d.expert.length} of ${q.expert} chosen</span></div>${Object.keys(R.EXPERT).filter((n) => !owned.has(n))
+      .map((n) => { const on = d.expert.includes(n), need = R.missing(d, n);
+        return check('expert', n, n, on, need ? `Needs ${need}` : '+15', on ? '' : need ? 'needs' : d.expert.length < q.expert ? '' : 'full'); }).join('')}</div>`;
+    return `<div><h1 style="font-size:30px">Pick your skills</h1><p class="sub">${sub}</p></div>
+    ${cls === 'marine' || cls === 'android' ? tabs('choice', [['expert', '1 Expert skill'], ['trained', '2 Trained skills']], d.skillChoice) : ''}
+    ${cls === 'scientist' ? `<div class="stack"><div class="label">Master skill</div>${segments('master', Object.keys(R.MASTERS).map((m) => [m, m]), d.master)}</div>` : ''}
+    <div><div class="label">From your class</div>${R.granted(d).map((s) => check('none', s.name, s.name, true, '+' + s.bonus, 'granted')).join('')}</div>
+    ${q.trained ? trained() : ''}${q.expert ? expert() : ''}`;
+  },
+  (d) => {
+    const loadout = d.gearMode === 'loadout', total = R.credits(d), pair = loadout ? d.kitDice : d.buyDice;
+    const money = `<div class="card"><span class="small">Starting credits 2d10 × ${loadout ? 10 : 100}${pair ? ` · ${pair[0]} + ${pair[1]}` : ''}</span><h2>${total === null ? '—' : total + ' cr'}</h2></div>`;
+    const kit = `<div class="card ${ui.popped ? 'pop' : ''}"><div class="row"><h2 class="grow">Starting loadout</h2>${d.loadoutRoll ? `<span class="pill">d${R.LOADOUTS[d.characterClass].length} · ${R.two(d.loadoutRoll)}</span>` : ''}</div>
+      ${d.loadoutRoll ? R.loadoutItems(d).map((g) => { const i = R.parseGear(g); return `<div class="row"><span class="grow">${esc(i.name)}</span><span class="small">${i.detail.startsWith('Armor') ? i.detail.replace('Armor', 'AP') : ''}</span></div>`; }).join('') : '<span class="small">Not rolled yet.</span>'}</div>
+      <div class="grid g2"><div class="card"><span class="small">Trinket</span><span>${esc(d.trinket ?? '—')}</span></div><div class="card"><span class="small">Patch</span><span>${esc(d.patch ?? '—')}</span></div></div>`;
+    const buy = `<div class="card"><h2>Buy your own gear</h2><span class="small">Skip the loadout and roll 2d10 × 100 credits instead. You shop for gear from the Sheet after you finish.</span></div>`;
+    return `<div><h1 style="font-size:30px">Gear up</h1><p class="sub">Roll a starting loadout with a trinket and a patch, or take credits and shop later.</p></div>
+    ${tabs('gear-mode', [['loadout', 'Starting loadout'], ['buy', 'Buy gear']], d.gearMode)}${loadout ? kit : buy}${money}`;
+  },
+  (d) => {
+    const used = [...new Set([d.portrait, ...data.characters.map((c) => c.portrait)].filter(Boolean))];
+    return `<div><h1 style="font-size:30px">Who are you?</h1><p class="sub">Give your character a name and a face. You can change both later.</p></div>
+    <div class="stack"><div class="label">Portrait</div><div class="carousel"><button class="add" data-act="pick" data-arg="draft" aria-label="Choose a portrait">+</button>
+      ${used.map((p, i) => `<button class="pick" data-act="draft-portrait" data-arg="${i}" aria-label="Portrait ${i + 1}" aria-pressed="${p === d.portrait}">${portrait(p)}</button>`).join('')}</div></div>
+    <div class="stack"><label class="label" for="name">Name</label><input id="name" class="field" placeholder="Character name" maxlength="40" value="${esc(d.name)}" autocomplete="off" enterkeyhint="done"></div>
+    <div class="card"><h2 id="summary-name">${esc(d.name.trim() || 'Unnamed')} · ${R.cap(d.characterClass)}</h2><span class="small">${summary(d)}</span></div>`;
+  },
+];
+const summary = (d) => ['Health ' + R.maxHealth(d), 'Wounds 0/' + R.maxWounds(d), 'Stress 2',
+  d.gearMode === 'loadout' ? 'Loadout ' + R.two(d.loadoutRoll) : 'Buying own gear', R.credits(d) + ' cr'].join(' · ');
+
+function actionBar() {
+  const d = data.draft, step = data.step, ok = R.canAdvance(d, step);
+  const next = (label) => btn('next', label, 'primary', ok ? '' : 'disabled');
+  let ghost = '', row = '';
+  if (step === 1) { if (!d.healthDie) row = btn('roll-stats', 'Roll all'); else { ghost = btn('roll-stats', 'Reroll all', 'ghost'); row = next('Next · Choose class'); } }
+  if (step === 2) row = next('Next · Skills');
+  if (step === 3) row = next('Next · Gear');
+  if (step === 4) {
+    const loadout = d.gearMode === 'loadout';
+    if (!R.gearDone(d)) row = btn('roll-gear', loadout ? 'Roll loadout' : 'Roll credits');
+    else { ghost = btn('roll-gear', 'Reroll', 'ghost'); row = next('Next · Finish'); }
+  }
+  if (step === 5) row = btn('randomize', 'Randomize', 'secondary') + btn('create', 'Create character', 'primary', ok ? '' : 'disabled');
+  return `<div class="actionbar"><div>${ghost}<div class="row">${row}</div></div></div>`;
+}
+
+const ICONS = { play: '<path d="M7 5l12 7-12 7z"/>', sheet: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M6 16h6M15 9h3M15 13h3"/>',
+  theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor"/>' };
+const tabBar = () => {
+  const current = ui.view === 'characters' ? 'sheet' : ui.view;
+  return `<nav class="tabbar">${['play', 'sheet', 'theme'].map((t) => `<button data-act="go" data-arg="${t}" ${current === t ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[t]}</svg>${R.cap(t)}</button>`).join('')}</nav>`;
+};
+
+let lastPage = '';
+function render() {
+  if (ui.view === 'create' && !data.draft) ui.view = 'characters';
+  const page = ui.view + (ui.view === 'create' ? data.step : '');
+  const y = window.scrollY;
+  const x = $('.carousel')?.scrollLeft ?? 0;
+  const flow = ui.view === 'create' || ui.view === 'picker' || ui.view === 'done';
+  screen.className = ui.view === 'create' ? 'flow' : '';
+  screen.innerHTML = screens[ui.view]();
+  bar.innerHTML = ui.view === 'create' ? actionBar() : flow ? '' : tabBar();
+  window.scrollTo(0, page === lastPage ? y : 0);
+  if ($('.carousel')) $('.carousel').scrollLeft = x;
+  lastPage = page;
+  ui.popped = false;
+  onScroll();
+}
+const onScroll = () => $('.compact')?.classList.toggle('show', window.scrollY > 380);
+window.addEventListener('scroll', onScroll, { passive: true });
+
+// ---------- Roll sheet ----------
+function kindFrom(arg, c) {
+  const [type, key] = arg.split(':');
+  if (type === 'panic') return { type };
+  if (type === 'attack') return { type, weapon: R.weaponsOf(c).find((w) => w.name === key) };
+  return { type, key };
+}
+function renderSheet() {
+  const c = active(), s = ui.roll;
+  const damage = s.hit, panic = s.kind.type === 'panic';
+  const mode = R.combine(s.adv, s.dis);
+  const chance = damage ? null : R.chanceFor(s.kind, c, s.skills, mode);
+  const tone = chance === null ? null : chance > 2 / 3 ? 'positive' : chance > 1 / 3 ? 'caution' : 'critical';
+  const fill = theme()[tone ?? 'text'];
+  const target = damage ? null : R.targetFor(s.kind, c, s.skills);
+  const hint = damage ? `Hit! Roll ${s.kind.weapon.dice}` : panic ? `Beat Stress ${c.stress} on d20` : `Roll under ${target}`;
+  const top = sheet.scrollTop;
+  sheet.innerHTML = `<div class="stack" style="gap:16px">
+    <div class="row"><div class="grow"><h2 style="font-size:26px">${esc(R.rollTitle(s.kind))}</h2><p class="small">${hint}</p></div><button class="circle" data-act="close-roll" aria-label="Close">×</button></div>
+    ${!damage && !panic && c.skills.length ? `<div><div class="label">Skills</div>${c.skills.map((k) => check('roll-skill', k.name, k.name, s.skills.has(k.name), '+' + k.bonus)).join('')}</div>` : ''}
+    ${!damage ? `<div><div class="label">Other effects</div>${check('roll-mode', 'adv', 'Advantage', s.adv)}${check('roll-mode', 'dis', 'Disadvantage', s.dis)}</div>` : ''}
+    <div aria-live="polite">${s.result ? `<div class="result ${s.fresh ? 'pop' : ''}"><span class="num ${s.result.tone}">${s.result.die}</span><div class="verdict display ${s.result.tone}">${s.result.verdict}</div><div class="small">${s.result.detail}</div></div>` : ''}</div>
+    <button class="rollbtn" data-act="do-roll" style="background:${fill};color:${labelOn(fill)}"><span>${damage ? 'Roll damage' : 'Roll'}</span><span>${damage ? s.kind.weapon.dice : Math.round(chance * 100) + '%'}</span></button></div>`;
+  sheet.scrollTop = top;
+  s.fresh = false;
+}
+function doRoll() {
+  const c = active(), s = ui.roll;
+  if (s.hit) { s.result = R.damage(s.kind.weapon); s.hit = false; }
+  else {
+    s.result = R.perform(s.kind, c, s.skills, R.combine(s.adv, s.dis));
+    s.hit = s.result.unlocksDamage;
+    if (s.result.stressGain) { R.setVital(c, 'stress', c.stress + s.result.stressGain); save(); render(); }
+  }
+  s.fresh = true;
+  navigator.vibrate?.(15);
+  renderSheet();
+  sheet.scrollTop = sheet.scrollHeight;
+}
+sheet.addEventListener('close', () => { ui.roll = null; });
+// Only a tap on the dimmed area above the panel closes it, not one on the panel's own padding.
+sheet.addEventListener('click', (e) => { if (e.target === sheet && e.clientY < sheet.getBoundingClientRect().top) sheet.close(); });
+
+// ---------- Actions ----------
+const go = (view) => { ui.view = view; render(); };
+function startDraft() { data.draft = R.newDraft(); data.step = 1; save(); go('create'); }
+function endDraft() { data.draft = null; data.step = 1; save(); }
+function change(fn) { fn(); save(); render(); }
+
+function setPortrait(ref) {
+  if (ui.pickFor === 'draft' && data.draft) { data.draft.portrait = ref; ui.view = 'create'; }
+  else if (active()) { active().portrait = ref; ui.view = 'sheet'; }
+  else ui.view = 'characters';
+  save(); render();
+}
+
+const actions = {
+  go: (arg) => go(arg),
+  new: () => { if (data.draft?.healthDie && !confirm('Start over? The character you were making will be discarded.')) return go('create'); startDraft(); },
+  theme: (arg) => change(() => { data.themeId = arg; applyTheme(); }),
+  step: (arg, el) => change(() => R.setVital(active(), arg, active()[arg] + Number(el.dataset.by))),
+  select: (arg) => change(() => { data.activeId = arg; }),
+  delete: (arg) => {
+    const c = data.characters.find((x) => x.id === arg);
+    if (!c || !confirm(`Delete ${c.name}? This cannot be undone.`)) return;
+    change(() => { data.characters = data.characters.filter((x) => x.id !== arg); if (data.activeId === arg) data.activeId = data.characters.at(-1)?.id ?? null; });
+  },
+  rename: () => { const name = prompt('Character name', active().name)?.trim(); if (name) change(() => { active().name = name.slice(0, 40); }); },
+  'remove-gear': (arg) => { if (confirm(`Remove ${active().gear[arg]}?`)) change(() => active().gear.splice(Number(arg), 1)); },
+  'open-roll': (arg) => {
+    ui.roll = { kind: kindFrom(arg, active()), skills: new Set(), adv: false, dis: false, result: null, hit: false };
+    renderSheet(); sheet.showModal(); sheet.scrollTop = 0;
+  },
+  'close-roll': () => sheet.close(),
+  'roll-skill': (arg) => { const s = ui.roll.skills; s.has(arg) ? s.delete(arg) : s.add(arg); renderSheet(); },
+  'roll-mode': (arg) => { ui.roll[arg] = !ui.roll[arg]; renderSheet(); },
+  'do-roll': () => doRoll(),
+  back: () => (data.step > 1 ? change(() => data.step--) : actions.cancel()),
+  cancel: () => { if (data.draft?.healthDie && !confirm('Discard this character?')) return; endDraft(); go('characters'); },
+  next: () => { if (R.canAdvance(data.draft, data.step)) change(() => data.step++); },
+  'roll-stats': () => { ui.popped = true; change(() => R.rollAll(data.draft)); },
+  'roll-gear': () => { ui.popped = true; change(() => R.rollGear(data.draft)); },
+  class: (arg) => change(() => R.chooseClass(data.draft, arg)),
+  flex: (arg) => change(() => { data.draft.flexStat = arg; }),
+  choice: (arg) => change(() => R.setSkillOption(data.draft, 'skillChoice', arg)),
+  master: (arg) => change(() => R.setSkillOption(data.draft, 'master', arg)),
+  trained: (arg) => change(() => R.toggleTrained(data.draft, arg)),
+  expert: (arg) => change(() => R.toggleExpert(data.draft, arg)),
+  'gear-mode': (arg) => change(() => { data.draft.gearMode = arg; }),
+  'draft-portrait': (arg) => change(() => {
+    const used = [...new Set([data.draft.portrait, ...data.characters.map((c) => c.portrait)].filter(Boolean))];
+    data.draft.portrait = used[arg];
+  }),
+  pick: (arg) => { ui.pickFor = arg; go('picker'); },
+  'close-picker': () => go(ui.pickFor === 'draft' ? 'create' : 'sheet'),
+  'choose-portrait': (arg) => setPortrait(arg),
+  randomize: () => change(() => {
+    data.draft.name = R.NAMES[R.random(R.NAMES.length)];
+    data.draft.portrait = PORTRAITS[R.random(PORTRAITS.length)].id;
+  }),
+  create: () => {
+    const c = R.makeCharacter(data.draft, newId());
+    if (!c) return;
+    data.characters.push(c); data.activeId = c.id; ui.doneId = c.id; endDraft(); go('done');
+  },
+};
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  // Safari keeps a field focused when a button is tapped: commit it first, to the character it belongs to.
+  if (document.activeElement?.dataset.vital) document.activeElement.blur();
+  actions[el.dataset.act]?.(el.dataset.arg, el);
+});
+
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (el.id === 'name') {
+    // Update in place so the keyboard stays open.
+    data.draft.name = el.value; save();
+    $('#summary-name').textContent = `${el.value.trim() || 'Unnamed'} · ${R.cap(data.draft.characterClass)}`;
+    $('[data-act="create"]').disabled = !R.canAdvance(data.draft, 5);
+  }
+  if (el.dataset.vital) el.value = el.value.replace(/\D/g, '');
+});
+document.addEventListener('focusin', (e) => { if (e.target.dataset.vital) { e.target.dataset.old = e.target.value; e.target.value = ''; } });
+document.addEventListener('focusout', (e) => {
+  const el = e.target, key = el.dataset.vital;
+  if (!key || !active()) return;
+  if (el.value !== '') { R.setVital(active(), key, Number(el.value)); save(); }
+  el.value = active()[key];
+  // Recolor in place: redrawing the screen here would swallow the tap that moved focus away.
+  const c = active();
+  const tone = { health: () => R.ratioTone(c.health, c.maxHealth), wounds: () => R.woundsTone(c.wounds, c.maxWounds),
+    stress: () => R.ratioTone(c.stress, R.MAX_STRESS, true) }[key];
+  if (tone) el.className = `num ${tone()}`;
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target.dataset.vital || e.target.id === 'name')) e.target.blur(); });
+document.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const item = new FormData(e.target).get('item').trim();
+  if (item) change(() => active().gear.push(item));
+});
+
+// Uploaded photos are shrunk to a 320 px square so several fit in browser storage.
+document.addEventListener('change', async (e) => {
+  if (!e.target.matches('[data-upload]') || !e.target.files[0]) return;
+  const url = URL.createObjectURL(e.target.files[0]);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const side = Math.min(img.naturalWidth, img.naturalHeight), canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 320;
+    canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 320, 320);
+    setPortrait(canvas.toDataURL('image/jpeg', 0.8));
+  } catch { alert('That image could not be read. Try another one.'); }
+  finally { URL.revokeObjectURL(url); }
+});
+
+applyTheme();
+if (data.draft) ui.view = 'create';
+render();
