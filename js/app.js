@@ -1,7 +1,7 @@
-import * as R from './rules.js?v=3';
-import { THEMES } from './themes.js?v=3';
-import { PORTRAITS } from './portraits.js?v=3';
-import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js?v=3';
+import * as R from './rules.js?v=5';
+import { THEMES } from './themes.js?v=5';
+import { PORTRAITS } from './portraits.js?v=5';
+import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js?v=5';
 
 const $ = (s) => document.querySelector(s);
 const screen = $('#screen'), bar = $('#bar'), sheet = $('#sheet');
@@ -143,7 +143,7 @@ function endDrag(e, keep) {
   drag = null;
   meter.parentElement.querySelector('.bubble').hidden = true;
   if (!moved) return;
-  if (keep) { R.setVital(active(), key, to); save(); }
+  if (keep) commitVital(key, to);
   paintVital(key, keep ? to : from);
 }
 document.addEventListener('pointerup', (e) => endDrag(e, true));
@@ -154,7 +154,7 @@ document.addEventListener('keydown', (e) => {
   const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
   if (!key || !by) return;
   e.preventDefault();
-  R.setVital(active(), key, active()[key] + by); save(); paintVital(key, active()[key]);
+  commitVital(key, active()[key] + by); paintVital(key, active()[key]);
 });
 
 const actRow = (arg, name, value) =>
@@ -175,6 +175,7 @@ const screens = {
       ${vital(c, 'wounds', 'Wounds')}
       ${vital(c, 'stress', 'Stress')}
     </div>
+    ${pendingButton(c)}
     <div class="stack"><div class="label">Stat checks</div>${R.STATS.map((s) => actRow('stat:' + s, R.cap(s), c.stats[s])).join('')}</div>
     <div class="stack"><div class="label">Saves</div>${R.SAVES.map((s) => actRow('save:' + s, R.cap(s), c.saves[s])).join('')}${actRow('panic', 'Panic', 'd20')}</div>
     <div class="stack"><div class="label">Attack</div>${weapons.map((w) => actRow('attack:' + w.name, w.name, w.dice)).join('')}</div>`;
@@ -183,8 +184,8 @@ const screens = {
   sheet() {
     const c = active();
     if (!c) return empty('Sheet');
-    const edit = (key, label, max, tone = '') =>
-      `<label class="tile"><span>${label}</span><input class="num ${tone}" inputmode="numeric" maxlength="${key === 'credits' ? 6 : 2}" value="${c[key]}" data-vital="${key}" enterkeyhint="done">${max !== null ? `<span class="cap">of ${max}</span>` : ''}</label>`;
+    const edit = (key, label, max, tone = '', value = c[key]) =>
+      `<label class="tile"><span>${label}</span><input class="num ${tone}" inputmode="numeric" maxlength="${key === 'credits' ? 6 : 2}" value="${value}" data-vital="${key}" enterkeyhint="done">${max !== null ? `<span class="cap">of ${max}</span>` : ''}</label>`;
     return `<div class="row"><div class="grow"></div><button class="chip" data-act="go" data-arg="characters">Characters</button></div>
     <div class="stack center"><button data-act="pick" data-arg="character" aria-label="Change portrait" style="width:50%">${portrait(c.portrait)}</button>
       <input class="nameedit display" data-name value="${esc(c.name)}" style="font-size:${nameSize(c.name)}px" maxlength="40" aria-label="Character name" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><p class="small">${R.cap(c.characterClass)}</p></div>
@@ -193,16 +194,19 @@ const screens = {
       ${edit('wounds', 'Wounds', c.maxWounds, R.woundsTone(c.wounds, c.maxWounds))}
       ${edit('stress', 'Stress', R.MAX_STRESS, R.ratioTone(c.stress, R.MAX_STRESS, true))}</div>
       <p class="small center">Tap a value to type a new one</p></div>
+    ${woundList(c)}
+    ${effectsList(c)}
     <div class="stack"><div class="label">Stats</div><div class="grid g2">${R.STATS.map((s) => tile(R.cap(s), c.stats[s])).join('')}</div></div>
     <div class="stack"><div class="label">Saves</div><div class="grid g3">${R.SAVES.map((s) => tile(R.cap(s), c.saves[s])).join('')}</div></div>
-    <div class="stack"><div class="label">Skills</div>${c.skills.map((s) => `<div class="check"><span class="grow">${esc(s.name)}</span><em>${R.TIER[s.bonus]} +${s.bonus}</em></div>`).join('')}<div class="row">${btn('add-skills', 'Add or remove skills', 'secondary wide', 'data-arg="character"')}</div></div>
+    <div class="stack"><div class="label">Skills</div>${c.skills.map((s) => `<div class="check"><span class="grow">${esc(s.name)}</span><em>${R.effectsOn(c).lost.has(s.name) ? 'Bonus lost' : `${R.TIER[s.bonus]} +${s.bonus}`}</em></div>`).join('')}<div class="row">${btn('add-skills', 'Add or remove skills', 'secondary wide', 'data-arg="character"')}</div></div>
     <div class="stack"><div class="label">Loadout</div>
       ${c.gear.map((g, i) => { const item = R.parseGear(g); return `<div class="item"><span class="grow">${esc(item.name)}</span><span class="detail">${item.detail}</span>
         <button class="circle" data-act="remove-gear" data-arg="${i}" aria-label="Remove ${esc(item.name)}">×</button></div>`; }).join('') || '<p class="small" style="padding-left:4px">Nothing yet.</p>'}
       <div class="row">${btn('add-gear', 'Add gear', 'secondary wide', 'data-arg="character"')}</div>
       <form class="row" data-form="gear"><input class="field" name="item" placeholder="Custom item" maxlength="60" autocomplete="off"><button class="chip">Add</button></form>
       ${c.trinket ? `<p class="small">Trinket: ${esc(c.trinket)} · Patch: ${esc(c.patch)}</p>` : ''}</div>
-    <div class="stack"><div class="label">Resolve and credits</div><div class="grid g2">${edit('resolve', 'Resolve', null)}${edit('credits', 'Credits', null)}</div></div>`;
+    <div class="stack"><div class="label">Resolve and credits</div><div class="grid g2">${edit('resolve', 'Resolve', null)}${edit('credits', 'Credits', null)}</div></div>
+    <div class="stack"><div class="label">Limits</div><div class="grid g2">${edit('minStress', 'Min stress', null, '', R.minStress(c))}${edit('maxWounds', 'Max wounds', null)}</div></div>`;
   },
 
   characters() {
@@ -339,7 +343,7 @@ function render() {
   screen.innerHTML = screens[ui.view]();
   const panic = ui.view === 'play' && !!active();
   screen.classList.toggle('with-panic', panic);
-  bar.innerHTML = ui.view === 'create' ? actionBar() : flow ? '' : (panic ? '<button class="panic" data-act="open-roll" data-arg="panic">PANIC</button>' : '') + tabBar();
+  bar.innerHTML = ui.view === 'create' ? actionBar() : flow ? '' : (panic ? '<button class="panic" data-act="panic">PANIC</button>' : '') + tabBar();
   window.scrollTo(0, page === lastPage ? y : 0);
   if ($('.carousel')) $('.carousel').scrollLeft = x;
   lastPage = page;
@@ -348,6 +352,83 @@ function render() {
 }
 const onScroll = () => $('.compact')?.classList.toggle('show', window.scrollY > 380);
 window.addEventListener('scroll', onScroll, { passive: true });
+
+// ---------- Panic ----------
+const skillChoice = (c, e) => (!e.needsSkill ? '' : c.skills.length
+  ? `<div class="stack"><div class="label">Choose the skill to lose</div><div class="row wrap">${c.skills.map((k) => `<button class="chip" data-act="lose-skill" data-arg="${esc(e.id + ':' + k.name)}">${esc(k.name)}</button>`).join('')}</div></div>`
+  : '<p class="small">No skills to lose.</p>');
+const effectBody = (c, e) => `<p>${esc(e.text)}</p>${e.changes ? `<p class="small">${esc(e.changes)}</p>` : ''}
+  ${e.lostSkill ? `<p class="small">Lost: ${esc(e.lostSkill)} bonus</p>` : ''}${skillChoice(c, e)}`;
+function effectsList(c) {
+  if (!c.effects?.length) return '';
+  return `<div class="stack"><div class="label">Panic effects</div>${c.effects.map((e) => `<div class="card"><div class="row"><h2 class="grow">${esc(e.name)}</h2>
+    <button class="circle" data-act="remove-effect" data-arg="${e.id}" aria-label="Remove ${esc(e.name)}">×</button></div>${effectBody(c, e)}</div>`).join('')}</div>`;
+}
+function renderPanic() {
+  const c = active(), p = ui.panic;
+  // Read the effects back from the character so a chosen skill shows up.
+  const effects = p.effects.map((e) => c.effects.find((x) => x.id === e.id)).filter(Boolean);
+  const top = sheet.scrollTop;
+  sheet.innerHTML = `<div class="stack" style="gap:16px">
+    <div class="result pop" aria-live="assertive"><span class="num ${p.held ? 'positive' : 'critical'}">${p.die}</span>
+      <div class="verdict display ${p.held ? 'positive' : 'critical'}">${p.held ? 'Held it together' : 'Panic'}</div>
+      <div class="small">${p.held ? 'Beat' : 'Did not beat'} Stress ${p.stress}${p.mode ? ` · ${p.mode > 0 ? 'advantage' : 'disadvantage'}` : ''}</div></div>
+    ${effects.map((e) => `<div class="card inset"><h2>${esc(e.name)}</h2>${effectBody(c, e)}</div>`).join('')}
+    ${effects.length ? '<p class="small center">Saved to your character sheet</p>' : ''}
+    <button class="btn primary" data-act="close-roll">OK</button></div>`;
+  sheet.scrollTop = top;
+}
+function doPanic(mode) {
+  const c = active();
+  ui.roll = null;
+  ui.panic = R.panicCheck(c, mode);
+  save(); render(); renderPanic();
+  if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = 0;
+  navigator.vibrate?.(ui.panic.held ? 15 : [60, 40, 120]);
+}
+
+// ---------- Wounds ----------
+/** Every change to a vital goes through here, so each added wound gets rolled. */
+function commitVital(key, value) {
+  const c = active(), before = c.wounds;
+  R.setVital(c, key, value);
+  const added = key === 'wounds' ? c.wounds - before : 0;
+  if (added > 0) c.pendingWounds = (c.pendingWounds ?? 0) + added;
+  // Wounds taken back before being rolled no longer need a roll.
+  if (added < 0) c.pendingWounds = Math.max(0, (c.pendingWounds ?? 0) + added);
+  save();
+  // Wait for the tap that ended the edit to finish before covering the screen.
+  if (added > 0) setTimeout(() => openWound(), 60);
+}
+const pendingButton = (c) => (c.pendingWounds ? `<button class="btn secondary" data-act="open-wound">Roll wound${c.pendingWounds > 1 ? `s (${c.pendingWounds})` : ''}</button>` : '');
+const woundCard = (x, remove = false) => `<div class="card ${remove ? '' : 'inset'}"><div class="row"><h2 class="grow">${x.severity}</h2>
+  ${remove ? `<button class="circle" data-act="remove-wound" data-arg="${x.id}" aria-label="Remove wound">×</button>` : ''}</div>
+  <p>${esc(R.woundRow(x).text)}</p><p class="small">${R.WOUND_TYPES[x.type].label} · rolled ${x.roll}${x.changes ? ` · ${esc(x.changes)}` : ''}</p></div>`;
+function woundList(c) {
+  if (!c.woundLog?.length && !c.pendingWounds) return '';
+  const blood = R.bleeding(c);
+  return `<div class="stack"><div class="label">Wounds${blood ? `<span>Bleeding ${blood}</span>` : ''}</div>${(c.woundLog ?? []).map((x) => woundCard(x, true)).join('')}${pendingButton(c)}</div>`;
+}
+function renderWound() {
+  const c = active(), x = ui.wound.result;
+  const body = x
+    ? `<div class="result pop" aria-live="assertive"><span class="num critical">${x.roll}</span><div class="verdict display critical">Wound</div><div class="small">${R.WOUND_TYPES[x.type].label}</div></div>
+      ${woundCard(x)}<p class="small center">Saved to your character sheet</p>
+      <button class="btn primary" data-act="${c.pendingWounds ? 'open-wound' : 'close-roll'}">${c.pendingWounds ? 'Next wound' : 'OK'}</button>`
+    : `<div class="row"><div class="grow"><h2 style="font-size:26px">Wound</h2><p class="small">What caused it?${c.pendingWounds > 1 ? ` ${c.pendingWounds} to roll.` : ''}</p></div>
+      <button class="circle" data-act="close-roll" aria-label="Close">×</button></div>
+      ${Object.entries(R.WOUND_TYPES).map(([k, t]) => `<button class="card inset" data-act="roll-wound" data-arg="${k}" style="gap:2px"><strong>${t.label}</strong><span class="small">${t.hint}</span></button>`).join('')}
+      <button class="btn secondary" data-act="undo-wound">Undo this wound</button>`;
+  sheet.innerHTML = `<div class="stack" style="gap:${x ? 16 : 10}px">${body}</div>`;
+}
+function openWound() {
+  if (!active()?.pendingWounds) return;
+  ui.roll = null; ui.panic = null; ui.add = null; ui.wound = { result: null };
+  render(); renderWound();
+  if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = 0;
+}
 
 // ---------- Roll sheet ----------
 function kindFrom(arg, c) {
@@ -359,7 +440,10 @@ function kindFrom(arg, c) {
 function renderSheet() {
   const c = active(), s = ui.roll;
   const damage = s.hit, panic = s.kind.type === 'panic';
-  const mode = R.combine(s.adv, s.dis);
+  const mode = R.modeFor(damage ? { type: 'damage' } : s.kind, c, s.adv, s.dis);
+  const fx = R.effectsOn(c);
+  const hurt = (c.woundLog ?? []).filter((x) => { const r = R.woundRow(x); return r.dis || (s.kind.type === 'stat' && r.disStat === s.kind.key); }).map((x) => x.severity);
+  const from = c.effects?.filter((e) => { const p = R.PANIC[e.roll - 1]; return p.adv || p.dis || (damage && p.damageAdv) || (panic && p.panicDis) || (!damage && !panic && (p.doomed || e.lostSkill)); }).map((e) => e.name) ?? [];
   const chance = damage ? null : R.chanceFor(s.kind, c, s.skills, mode);
   const tone = chance === null ? null : chance > 2 / 3 ? 'positive' : chance > 1 / 3 ? 'caution' : 'critical';
   const fill = theme()[tone ?? 'text'];
@@ -368,8 +452,9 @@ function renderSheet() {
   const top = sheet.scrollTop;
   sheet.innerHTML = `<div class="stack" style="gap:16px">
     <div class="row"><div class="grow"><h2 style="font-size:26px">${esc(R.rollTitle(s.kind))}</h2><p class="small">${hint}</p></div><button class="circle" data-act="close-roll" aria-label="Close">×</button></div>
-    ${!damage && !panic && c.skills.length ? `<div><div class="label">Skills</div>${c.skills.map((k) => check('roll-skill', k.name, k.name, s.skills.has(k.name), '+' + k.bonus)).join('')}</div>` : ''}
+    ${!damage && !panic && c.skills.length ? `<div><div class="label">Skills</div>${c.skills.map((k) => check('roll-skill', k.name, k.name, s.skills.has(k.name), fx.lost.has(k.name) ? 'Bonus lost' : '+' + k.bonus)).join('')}</div>` : ''}
     ${!damage ? `<div><div class="label">Other effects</div>${check('roll-mode', 'adv', 'Advantage', s.adv)}${check('roll-mode', 'dis', 'Disadvantage', s.dis)}</div>` : ''}
+    ${from.length || hurt.length ? `<p class="small">Applied: ${esc([...new Set([...from, ...hurt])].join(', '))}</p>` : ''}
     <div aria-live="polite">${s.result ? `<div class="result ${s.fresh ? 'pop' : ''}"><span class="num ${s.result.tone}">${s.result.die}</span><div class="verdict display ${s.result.tone}">${s.result.verdict}</div><div class="small">${s.result.detail}</div></div>` : ''}</div>
     <button class="rollbtn" data-act="do-roll" style="background:${fill};color:${labelOn(fill)}"><span>${damage ? 'Roll damage' : 'Roll'}</span><span>${damage ? s.kind.weapon.dice : Math.round(chance * 100) + '%'}</span></button></div>`;
   sheet.scrollTop = top;
@@ -377,9 +462,10 @@ function renderSheet() {
 }
 function doRoll() {
   const c = active(), s = ui.roll;
-  if (s.hit) { s.result = R.damage(s.kind.weapon); s.hit = false; }
+  if (s.kind.type === 'panic') return doPanic(R.modeFor(s.kind, c, s.adv, s.dis));
+  if (s.hit) { s.result = R.damage(s.kind.weapon, undefined, R.modeFor({ type: 'damage' }, c, s.adv, s.dis)); s.hit = false; }
   else {
-    s.result = R.perform(s.kind, c, s.skills, R.combine(s.adv, s.dis));
+    s.result = R.perform(s.kind, c, s.skills, R.modeFor(s.kind, c, s.adv, s.dis));
     s.hit = s.result.unlocksDamage;
     if (s.result.stressGain) { R.setVital(c, 'stress', c.stress + s.result.stressGain); save(); render(); }
   }
@@ -427,7 +513,7 @@ function openAdd(kind, target) {
   ui.add = { kind, target, tab: 'weapons', query: '' };
   renderAdd(); sheet.showModal(); sheet.scrollTop = 0;
 }
-sheet.addEventListener('close', () => { ui.roll = null; if (ui.add) { ui.add = null; render(); } });
+sheet.addEventListener('close', () => { if (ui.wound) { ui.wound = null; render(); } ui.roll = null; ui.panic = null; if (ui.add) { ui.add = null; render(); } });
 // Only a tap on the dimmed area above the panel closes it, not one on the panel's own padding.
 sheet.addEventListener('click', (e) => { if (e.target === sheet && e.clientY < sheet.getBoundingClientRect().top) sheet.close(); });
 
@@ -460,6 +546,33 @@ const actions = {
     renderSheet(); sheet.showModal(); sheet.scrollTop = 0;
   },
   'close-roll': () => sheet.close(),
+  panic: () => doPanic(),
+  'open-wound': () => openWound(),
+  'roll-wound': (arg) => {
+    const c = active();
+    if (!c.pendingWounds) return;
+    c.pendingWounds--;
+    ui.wound.result = R.woundCheck(c, arg);
+    save(); render(); renderWound(); sheet.scrollTop = 0;
+    navigator.vibrate?.([60, 40, 120]);
+  },
+  'undo-wound': () => {
+    const c = active();
+    c.pendingWounds = Math.max(0, (c.pendingWounds ?? 0) - 1); c.wounds = Math.max(0, c.wounds - 1); save();
+    c.pendingWounds ? renderWound() : sheet.close();
+    render();
+  },
+  'remove-wound': (arg) => { if (confirm('Remove this wound? Your Wounds count drops by 1.')) change(() => R.removeWound(active(), arg)); },
+  'lose-skill': (arg) => {
+    const [id, ...name] = arg.split(':');
+    const e = active().effects.find((x) => x.id === id);
+    e.lostSkill = name.join(':'); delete e.needsSkill; save(); render();
+    if (ui.panic) renderPanic();
+  },
+  'remove-effect': (arg) => {
+    const e = active().effects.find((x) => x.id === arg);
+    if (e && confirm(`Remove ${e.name}? Changes to Stress and Wounds limits stay; edit them under Limits.`)) change(() => { active().effects = active().effects.filter((x) => x.id !== arg); });
+  },
   'add-gear': (arg) => openAdd('gear', arg),
   'add-skills': (arg) => openAdd('skill', arg),
   'add-tab': (arg) => { ui.add.tab = arg; renderAdd(); sheet.scrollTop = 0; },
@@ -529,8 +642,17 @@ document.addEventListener('focusout', (e) => {
   const el = e.target, key = el.dataset.vital;
   if (el.hasAttribute('data-name') && active()) { el.value = active().name; el.style.fontSize = nameSize(el.value) + 'px'; }
   if (!key || !active()) return;
-  if (el.value !== '') { R.setVital(active(), key, Number(el.value)); save(); }
-  el.value = active()[key];
+  if (el.value !== '') commitVital(key, Number(el.value));
+  el.value = key === 'minStress' ? R.minStress(active()) : active()[key];
+  // A new limit can move Stress or Wounds: update those boxes without redrawing.
+  if (key === 'minStress' || key === 'maxWounds') {
+    for (const k of ['stress', 'wounds']) {
+      const box = $(`[data-vital="${k}"]`), ch = active();
+      box.value = ch[k];
+      box.className = `num ${k === 'wounds' ? R.woundsTone(ch.wounds, ch.maxWounds) : R.ratioTone(ch.stress, R.MAX_STRESS, true)}`;
+    }
+    $('[data-vital="wounds"]').nextElementSibling.textContent = `of ${active().maxWounds}`;
+  }
   // Recolor in place: redrawing the screen here would swallow the tap that moved focus away.
   const c = active();
   const tone = { health: () => R.ratioTone(c.health, c.maxHealth), wounds: () => R.woundsTone(c.wounds, c.maxWounds),

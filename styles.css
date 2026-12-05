@@ -145,3 +145,8 @@ dialog .field { background: var(--s2); }
 .theme { border-radius: 18px; padding: 14px; min-height: 128px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; text-align: left; min-width: 0; }
 .swatches { display: flex; height: 22px; border-radius: 4px; overflow: hidden; } .swatches i { flex: 1; }
 @media (prefers-reduced-motion: reduce) { .pop { animation: none; } .fill { transition: none; } }
+
+/* Panic effects */
+.card.inset { background: var(--s2); }
+.row.wrap { flex-wrap: wrap; }
+dialog .card.inset .chip { background: var(--s1); }
