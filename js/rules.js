@@ -1,5 +1,8 @@
 // Game rules, ported from the Swift models. No DOM here so it can be tested in Node.
-// Class, skill and loadout tables are PLACEHOLDERS taken from the design, not checked against the rulebook.
+// Skills, gear and loadouts follow the Player's Survival Guide v1.2. Testing build: skills have no quotas or prerequisites.
+
+import { WEAPONS, WEAPON_ALIASES, LOADOUTS, SKILLS_BY_TIER } from './gear.js';
+import { TRINKETS, PATCHES } from './tables.js';
 
 export const STATS = ['strength', 'speed', 'intellect', 'combat'];
 export const SAVES = ['sanity', 'fear', 'body'];
@@ -25,57 +28,36 @@ export const CLASSES = {
 
 export const BONUS = { trained: 10, expert: 15, master: 20 };
 export const TIER = { 10: 'Trained', 15: 'Expert', 20: 'Master' };
-export const TRAINED = ['Linguistics', 'Zoology', 'Botany', 'Geology', 'Industrial Equipment', 'Jury-Rigging', 'Chemistry', 'Computers',
-  'Zero-G', 'Mathematics', 'Art', 'Archaeology', 'Theology', 'Military Training', 'Rimwise', 'Athletics'];
-export const EXPERT = { Psychology: 'Linguistics', Hacking: 'Computers', Physics: 'Mathematics', Pharmacology: 'Chemistry', Mysticism: 'Art',
-  Ecology: 'Botany', Explosives: 'Jury-Rigging', Firearms: 'Military Training', 'Hand-to-Hand Combat': 'Athletics', Pathology: 'Zoology' };
 export const MASTERS = {
   Sophontology: ['Linguistics', 'Psychology', 'Sophontology'],
   Exobiology: ['Zoology', 'Pathology', 'Exobiology'],
   Planetology: ['Botany', 'Ecology', 'Planetology'],
 };
 
-const table = (rows) => rows.map((r) => r.split('|'));
-export const LOADOUTS = {
-  android: table(['Vaccsuit (AP 3)|Smart Rifle (2 mags)|Infrared Goggles|Mylar Blanket', 'Vaccsuit (AP 3)|Revolver (12 rounds)|Long-range Comms|Satchel',
-    'Hazard Suit (AP 5)|Revolver (6 rounds)|Defibrillator|First Aid Kit|Flashlight', 'Hazard Suit (AP 5)|Foam Gun (2 charges)|Sample Collection Kit|Screwdriver',
-    'Standard Battle Dress (AP 7)|Tranq Pistol (3 shots)|Paracord (100m)', 'Standard Crew Attire (AP 1)|Stun Baton|Small Pet (organic)',
-    'Standard Crew Attire (AP 1)|Scalpel|Bioscanner', 'Standard Crew Attire (AP 1)|Frag Grenade|Pen Knife',
-    'Manufacturer Supplied Attire (AP 1)|Jump-9 Ticket (destination blank)', 'Corporate Attire (AP 1)|VIP Corporate Key Card']),
-  marine: table(['Tank Top and Camo Pants (AP 1)|Combat Knife|Stimpak (x5)', 'Advanced Battle Dress (AP 10)|Flamethrower (4 shots)|Boarding Axe',
-    'Standard Battle Dress (AP 7)|Combat Shotgun (4 rounds)|Rucksack|Camping Gear', 'Standard Battle Dress (AP 7)|Pulse Rifle (3 mags)|Infrared Goggles',
-    'Standard Battle Dress (AP 7)|Smart Rifle (3 mags)|Binoculars|Personal Locator']),
-  scientist: table(['Hazard Suit (AP 5)|Tranq Pistol (3 shots)|Bioscanner|Sample Collection Kit', 'Hazard Suit (AP 5)|Flamethrower (1 charge)|Stimpak|Electronic Tool Set',
-    'Vaccsuit (AP 3)|Rigging Gun|Sample Collection Kit|Flashlight|Lab Rat (pet)', 'Vaccsuit (AP 3)|Foam Gun (2 charges)|Foldable Stretcher|First Aid Kit|Radiation Pills (x5)',
-    'Lab Coat (AP 1)|Screwdriver|Medscanner|Vaccine (1 dose)']),
-  teamster: table(['Vaccsuit (AP 3)|Laser Cutter (1 extra battery)|Patch Kit (x3)|Toolbelt with Assorted Tools', 'Vaccsuit (AP 3)|Revolver (6 rounds)|Crowbar|Flashlight',
-    'Vaccsuit (AP 3)|Rigging Gun (1 shot)|Shovel|Salvage Drone', 'Hazard Suit (AP 5)|Vibechete|Spanner|Camping Gear|Water Filtration Device',
-    'Heavy Duty Work Clothes (AP 2)|Explosives & Detonator|Cigarettes']),
-};
-export const TRINKETS = ['Spiked bracelet', 'Cracked locket', 'Loaded dice', 'Faded photograph', 'Bent compass'];
-export const PATCHES = ['“Mama tried”', 'Hazard stripes', 'Crew crest', 'Smiley face', 'Unit number'];
+export { LOADOUTS, TRINKETS, PATCHES };
 
-// Only Scalpel, Frag Grenade and Hand Welder come from the design. The rest are stand-ins to be verified.
-const WEAPONS = { Scalpel: [1, 5, 'Close'], 'Frag Grenade': [3, 10, 'Thrown'], 'Hand Welder': [1, 10, 'Close'], 'Smart Rifle': [4, 10, 'Long'],
-  'Pulse Rifle': [5, 10, 'Long'], 'Combat Shotgun': [4, 10, 'Close'], Revolver: [1, 10, 'Close'], 'Tranq Pistol': [1, 5, 'Close'],
-  'Foam Gun': [1, 5, 'Close'], Flamethrower: [2, 10, 'Close'], 'Rigging Gun': [1, 10, 'Close'], 'Laser Cutter': [2, 10, 'Close'],
-  'Combat Knife': [1, 10, 'Melee'], 'Boarding Axe': [2, 10, 'Melee'], Vibechete: [3, 10, 'Melee'], 'Stun Baton': [1, 5, 'Melee'],
-  Crowbar: [1, 5, 'Melee'], 'Pen Knife': [1, 5, 'Melee'] };
+const allWeapons = [...WEAPONS, ...WEAPON_ALIASES];
+export const diceText = (x) => (x.count ? `${x.count}d${x.sides}${x.flat ? '+' + x.flat : ''}` : String(x.flat)) + (x.best ? ' [+]' : '');
 
 export function parseGear(raw) {
   const text = raw.trim();
   const armor = text.match(/^(.*?)\s*\(AP (\d+)\)$/);
   if (armor) return { raw, name: armor[1], detail: `Armor ${armor[2]}`, weapon: null };
   const base = text.split(' (')[0].toLowerCase();
-  const key = Object.keys(WEAPONS).find((k) => k.toLowerCase() === base);
-  if (!key) return { raw, name: text, detail: 'Equipment', weapon: null };
-  const [count, sides, range] = WEAPONS[key];
-  return { raw, name: text, detail: `${count}d${sides} · ${range}`, weapon: { name: key, count, sides, dice: `${count}d${sides}` } };
+  const found = allWeapons.find((x) => x.name.toLowerCase() === base);
+  if (!found) return { raw, name: text, detail: 'Equipment', weapon: null };
+  const weapon = { ...found, dice: diceText(found) };
+  return { raw, name: text, detail: `${weapon.dice} · ${weapon.range}`, weapon };
 }
+/** Everyone can fight unarmed: Strength / 10 damage. */
+const unarmed = (c) => {
+  const flat = Math.floor(c.stats.strength / 10);
+  return { name: 'Unarmed', range: 'Adjacent', count: 0, sides: 0, flat, dice: String(flat) };
+};
 export function weaponsOf(character) {
   const found = new Map();
   for (const g of character.gear.map(parseGear)) if (g.weapon) found.set(g.weapon.name, g.weapon);
-  return [...found.values()];
+  return [...found.values(), unarmed(character)];
 }
 
 // ---- Rolling ----
@@ -125,8 +107,13 @@ export function perform(kind, c, skills, mode, rnd = random) {
     stressGain: gain, unlocksDamage: kind.type === 'attack' && o.success };
 }
 export function damage(weapon, rnd = random) {
-  const parts = Array.from({ length: weapon.count }, () => die(weapon.sides, rnd));
-  return { die: String(parts.reduce((a, b) => a + b, 0)), verdict: 'Damage', detail: `${weapon.dice}: ${parts.join(' + ')}`,
+  const flat = weapon.flat ?? 0;
+  const roll = () => Array.from({ length: weapon.count }, () => die(weapon.sides, rnd));
+  const sum = (parts) => parts.reduce((a, b) => a + b, flat);
+  let parts = roll();
+  if (weapon.best) { const other = roll(); if (sum(other) > sum(parts)) parts = other; }
+  const shown = [...parts, ...(flat && parts.length ? [flat] : [])].join(' + ') || String(flat);
+  return { die: String(sum(parts)), verdict: 'Damage', detail: `${weapon.dice}: ${shown}${weapon.note ? ' · ' + weapon.note : ''}`,
     tone: 'neutral', stressGain: 0, unlocksDamage: false };
 }
 
@@ -148,7 +135,7 @@ export function setVital(c, key, value) {
 // ---- Character creation ----
 const emptyGear = { gearMode: 'loadout', loadoutRoll: null, trinket: null, patch: null, kitDice: null, buyDice: null };
 export const newDraft = () => ({ statDice: null, saveDice: null, healthDie: null, characterClass: null, flexStat: null,
-  skillChoice: 'expert', master: 'Sophontology', trained: [], expert: [], ...emptyGear, name: '', portrait: null });
+  skills: [], extraGear: [], ...emptyGear, name: '', portrait: null });
 
 export function rollAll(d, rnd = random) {
   const pair = () => [die(10, rnd), die(10, rnd)];
@@ -163,41 +150,19 @@ export const finalSave = (d, s) => (d.saveDice ? Math.max(0, d.saveDice[s][0] + 
 export const maxHealth = (d) => (d.healthDie ? d.healthDie + 10 : null);
 export const maxWounds = (d) => CLASSES[d.characterClass]?.wounds ?? 2;
 
+/** Testing build: class skills start ticked, then any skill at any level can be added or removed. */
 export function chooseClass(d, name) {
   if (d.characterClass === name) return;
-  Object.assign(d, { characterClass: name, flexStat: null, skillChoice: 'expert', master: 'Sophontology', trained: [], expert: [], ...emptyGear });
+  const start = name === 'scientist' ? MASTERS.Sophontology : CLASSES[name].skills;
+  Object.assign(d, { characterClass: name, flexStat: null, skills: [...start], ...emptyGear });
 }
 export const classDone = (d) => !!d.characterClass && (!CLASSES[d.characterClass].flex || !!d.flexStat);
-
-export function granted(d) {
-  if (!d.characterClass) return [];
-  if (d.characterClass === 'scientist') return MASTERS[d.master].map((name, i) => ({ name, bonus: [10, 15, 20][i] }));
-  return CLASSES[d.characterClass].skills.map((name) => ({ name, bonus: 10 }));
+export const bonusOf = (name) => Number(Object.keys(SKILLS_BY_TIER).find((b) => SKILLS_BY_TIER[b].includes(name)));
+export function toggleSkill(d, name) {
+  d.skills = d.skills.includes(name) ? d.skills.filter((n) => n !== name) : [...d.skills, name];
 }
-const hasChoice = (c) => c === 'marine' || c === 'android';
-export function quota(d) {
-  if (d.characterClass === 'teamster') return { trained: 1, expert: 1 };
-  if (d.characterClass === 'scientist') return { trained: 1, expert: 0 };
-  if (hasChoice(d.characterClass)) return d.skillChoice === 'expert' ? { trained: 0, expert: 1 } : { trained: 2, expert: 0 };
-  return { trained: 0, expert: 0 };
-}
-const holds = (d, name) => granted(d).some((s) => s.name === name) || d.trained.includes(name);
-export const missing = (d, skill) => (EXPERT[skill] && !holds(d, EXPERT[skill]) ? EXPERT[skill] : null);
-export function toggleTrained(d, name) {
-  if (d.trained.includes(name)) {
-    d.trained = d.trained.filter((n) => n !== name);
-    d.expert = d.expert.filter((n) => !missing(d, n));
-  } else if (d.trained.length < quota(d).trained && !granted(d).some((s) => s.name === name)) d.trained.push(name);
-}
-export function toggleExpert(d, name) {
-  if (d.expert.includes(name)) d.expert = d.expert.filter((n) => n !== name);
-  else if (d.expert.length < quota(d).expert && !missing(d, name) && !granted(d).some((s) => s.name === name)) d.expert.push(name);
-}
-export function setSkillOption(d, key, value) {
-  if (d[key] !== value) Object.assign(d, { [key]: value, trained: [], expert: [] });
-}
-export const skillsDone = (d) => classDone(d) && d.trained.length === quota(d).trained && d.expert.length === quota(d).expert;
-export const allSkills = (d) => [...granted(d), ...d.trained.map((name) => ({ name, bonus: 10 })), ...d.expert.map((name) => ({ name, bonus: 15 }))];
+export const skillsDone = (d) => classDone(d);
+export const allSkills = (d) => d.skills.map((name) => ({ name, bonus: bonusOf(name) }));
 
 export function rollGear(d, rnd = random) {
   if (!d.characterClass) return;
@@ -208,7 +173,8 @@ export function rollGear(d, rnd = random) {
   d.patch = PATCHES[rnd(PATCHES.length)];
   d.kitDice = pair;
 }
-export const gearDone = (d) => classDone(d) && (d.gearMode === 'loadout' ? !!d.loadoutRoll : !!d.buyDice);
+export const gearRolled = (d) => (d.gearMode === 'loadout' ? !!d.loadoutRoll : !!d.buyDice);
+export const gearDone = (d) => classDone(d) && (gearRolled(d) || d.extraGear.length > 0);
 export const loadoutItems = (d) => (d.gearMode === 'loadout' && d.loadoutRoll ? LOADOUTS[d.characterClass][d.loadoutRoll - 1] : []);
 export function credits(d) {
   const pair = d.gearMode === 'loadout' ? d.kitDice : d.buyDice;
@@ -224,7 +190,7 @@ export function makeCharacter(d, id) {
   const loadout = d.gearMode === 'loadout';
   return { id, name: d.name.trim(), characterClass: d.characterClass,
     stats: Object.fromEntries(STATS.map((s) => [s, finalStat(d, s)])), saves: Object.fromEntries(SAVES.map((s) => [s, finalSave(d, s)])),
-    health: maxHealth(d), maxHealth: maxHealth(d), wounds: 0, maxWounds: maxWounds(d), stress: MIN_STRESS, resolve: 0, credits: credits(d),
-    skills: allSkills(d), gear: [...loadoutItems(d)], trinket: loadout ? d.trinket : null, patch: loadout ? d.patch : null,
+    health: maxHealth(d), maxHealth: maxHealth(d), wounds: 0, maxWounds: maxWounds(d), stress: MIN_STRESS, resolve: 0, credits: credits(d) ?? 0,
+    skills: allSkills(d), gear: [...loadoutItems(d), ...d.extraGear], trinket: loadout ? d.trinket : null, patch: loadout ? d.patch : null,
     loadoutRoll: loadout ? d.loadoutRoll : null, portrait: d.portrait };
 }

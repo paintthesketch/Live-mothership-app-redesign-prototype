@@ -1,6 +1,7 @@
 import * as R from './rules.js';
 import { THEMES } from './themes.js';
 import { PORTRAITS } from './portraits.js';
+import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js';
 
 const $ = (s) => document.querySelector(s);
 const screen = $('#screen'), bar = $('#bar'), sheet = $('#sheet');
@@ -25,10 +26,11 @@ function save() {
     return false;
   }
 }
+if (data.draft) data.draft = { ...R.newDraft(), ...data.draft };
 const active = () => data.characters.find((c) => c.id === data.activeId) ?? null;
 
 // view: play | sheet | characters | theme | create | picker | done
-const ui = { view: 'play', roll: null, pickFor: null, doneId: null, popped: false };
+const ui = { view: 'play', roll: null, add: null, pickFor: null, doneId: null, popped: false };
 
 // ---------- Theme ----------
 function lum(hex) {
@@ -93,7 +95,7 @@ const screens = {
     </div>
     <div class="stack"><div class="label">Stat checks</div>${R.STATS.map((s) => actRow('stat:' + s, R.cap(s), c.stats[s])).join('')}</div>
     <div class="stack"><div class="label">Saves</div>${R.SAVES.map((s) => actRow('save:' + s, R.cap(s), c.saves[s])).join('')}${actRow('panic', 'Panic', 'd20')}</div>
-    <div class="stack"><div class="label">Attack</div>${weapons.length ? weapons.map((w) => actRow('attack:' + w.name, w.name, w.dice)).join('') : '<p class="small" style="padding-left:4px">No weapons. Add one from the Sheet.</p>'}</div>`;
+    <div class="stack"><div class="label">Attack</div>${weapons.map((w) => actRow('attack:' + w.name, w.name, w.dice)).join('')}</div>`;
   },
 
   sheet() {
@@ -111,11 +113,12 @@ const screens = {
       <p class="small center">Tap a value to type a new one</p></div>
     <div class="stack"><div class="label">Stats</div><div class="grid g2">${R.STATS.map((s) => tile(R.cap(s), c.stats[s])).join('')}</div></div>
     <div class="stack"><div class="label">Saves</div><div class="grid g3">${R.SAVES.map((s) => tile(R.cap(s), c.saves[s])).join('')}</div></div>
-    <div class="stack"><div class="label">Skills</div>${c.skills.map((s) => `<div class="check"><span class="grow">${esc(s.name)}</span><em>${R.TIER[s.bonus]} +${s.bonus}</em></div>`).join('')}</div>
+    <div class="stack"><div class="label">Skills</div>${c.skills.map((s) => `<div class="check"><span class="grow">${esc(s.name)}</span><em>${R.TIER[s.bonus]} +${s.bonus}</em></div>`).join('')}<div class="row">${btn('add-skills', 'Add or remove skills', 'secondary wide', 'data-arg="character"')}</div></div>
     <div class="stack"><div class="label">Loadout</div>
       ${c.gear.map((g, i) => { const item = R.parseGear(g); return `<div class="item"><span class="grow">${esc(item.name)}</span><span class="detail">${item.detail}</span>
         <button class="circle" data-act="remove-gear" data-arg="${i}" aria-label="Remove ${esc(item.name)}">×</button></div>`; }).join('') || '<p class="small" style="padding-left:4px">Nothing yet.</p>'}
-      <form class="row" data-form="gear"><input class="field" name="item" placeholder="Add item" maxlength="60" autocomplete="off"><button class="chip">Add</button></form>
+      <div class="row">${btn('add-gear', 'Add gear', 'secondary wide', 'data-arg="character"')}</div>
+      <form class="row" data-form="gear"><input class="field" name="item" placeholder="Custom item" maxlength="60" autocomplete="off"><button class="chip">Add</button></form>
       ${c.trinket ? `<p class="small">Trinket: ${esc(c.trinket)} · Patch: ${esc(c.patch)}</p>` : ''}</div>
     <div class="stack"><div class="label">Resolve and credits</div><div class="grid g2">${edit('resolve', 'Resolve', null)}${edit('credits', 'Credits', null)}</div></div>`;
   },
@@ -192,32 +195,21 @@ const steps = [
       <div class="grid g3">${R.SAVES.map((s) => tile(R.cap(s), R.finalSave(d, s), delta(R.saveModifier(d, s)))).join('')}</div>
       <div class="card"><span>Health ${R.maxHealth(d)} / ${R.maxHealth(d)} · Wounds 0 / ${R.maxWounds(d)} · Stress 2 / 20</span></div></div>`;
   },
-  (d) => {
-    const q = R.quota(d), cls = d.characterClass;
-    const owned = new Set(R.granted(d).map((s) => s.name));
-    const sub = cls === 'scientist' ? 'Your Master skill brings its prerequisites with it. Add 1 Trained skill of your own.'
-      : cls === 'teamster' ? 'Class skills are locked in. Add 1 Trained and 1 Expert skill.'
-      : 'Class skills are locked in. Take 1 Expert or 2 Trained bonus skills. Experts need a prerequisite you hold.';
-    const trained = () => `<div><div class="label"><span>Trained · +10</span><span>${d.trained.length} of ${q.trained} chosen</span></div>${R.TRAINED.filter((n) => !owned.has(n))
-      .map((n) => { const on = d.trained.includes(n); return check('trained', n, n, on, '+10', on || d.trained.length < q.trained ? '' : 'full'); }).join('')}</div>`;
-    const expert = () => `<div><div class="label"><span>Expert · +15</span><span>${d.expert.length} of ${q.expert} chosen</span></div>${Object.keys(R.EXPERT).filter((n) => !owned.has(n))
-      .map((n) => { const on = d.expert.includes(n), need = R.missing(d, n);
-        return check('expert', n, n, on, need ? `Needs ${need}` : '+15', on ? '' : need ? 'needs' : d.expert.length < q.expert ? '' : 'full'); }).join('')}</div>`;
-    return `<div><h1 style="font-size:30px">Pick your skills</h1><p class="sub">${sub}</p></div>
-    ${cls === 'marine' || cls === 'android' ? tabs('choice', [['expert', '1 Expert skill'], ['trained', '2 Trained skills']], d.skillChoice) : ''}
-    ${cls === 'scientist' ? `<div class="stack"><div class="label">Master skill</div>${segments('master', Object.keys(R.MASTERS).map((m) => [m, m]), d.master)}</div>` : ''}
-    <div><div class="label">From your class</div>${R.granted(d).map((s) => check('none', s.name, s.name, true, '+' + s.bonus, 'granted')).join('')}</div>
-    ${q.trained ? trained() : ''}${q.expert ? expert() : ''}`;
-  },
+  (d) => `<div><h1 style="font-size:30px">Pick your skills</h1><p class="sub">Pick as many as you like, at any level. Your class skills start ticked.</p></div>
+    <p class="small">${d.skills.length} chosen</p>
+    ${Object.entries(SKILLS_BY_TIER).map(([bonus, names]) => `<div><div class="label">${R.TIER[bonus]} · +${bonus}</div>${names.map((n) => check('skill', n, n, d.skills.includes(n), '+' + bonus)).join('')}</div>`).join('')}`,
   (d) => {
     const loadout = d.gearMode === 'loadout', total = R.credits(d), pair = loadout ? d.kitDice : d.buyDice;
     const money = `<div class="card"><span class="small">Starting credits 2d10 × ${loadout ? 10 : 100}${pair ? ` · ${pair[0]} + ${pair[1]}` : ''}</span><h2>${total === null ? '—' : total + ' cr'}</h2></div>`;
-    const kit = `<div class="card ${ui.popped ? 'pop' : ''}"><div class="row"><h2 class="grow">Starting loadout</h2>${d.loadoutRoll ? `<span class="pill">d${R.LOADOUTS[d.characterClass].length} · ${R.two(d.loadoutRoll)}</span>` : ''}</div>
+    const kit = `<div class="card ${ui.popped ? 'pop' : ''}"><div class="row"><h2 class="grow">Starting loadout</h2>${d.loadoutRoll ? `<span class="pill">d10 · ${R.two(d.loadoutRoll - 1)}</span>` : ''}</div>
       ${d.loadoutRoll ? R.loadoutItems(d).map((g) => { const i = R.parseGear(g); return `<div class="row"><span class="grow">${esc(i.name)}</span><span class="small">${i.detail.startsWith('Armor') ? i.detail.replace('Armor', 'AP') : ''}</span></div>`; }).join('') : '<span class="small">Not rolled yet.</span>'}</div>
       <div class="grid g2"><div class="card"><span class="small">Trinket</span><span>${esc(d.trinket ?? '—')}</span></div><div class="card"><span class="small">Patch</span><span>${esc(d.patch ?? '—')}</span></div></div>`;
     const buy = `<div class="card"><h2>Buy your own gear</h2><span class="small">Skip the loadout and roll 2d10 × 100 credits instead. You shop for gear from the Sheet after you finish.</span></div>`;
     return `<div><h1 style="font-size:30px">Gear up</h1><p class="sub">Roll a starting loadout with a trinket and a patch, or take credits and shop later.</p></div>
-    ${tabs('gear-mode', [['loadout', 'Starting loadout'], ['buy', 'Buy gear']], d.gearMode)}${loadout ? kit : buy}${money}`;
+    ${tabs('gear-mode', [['loadout', 'Starting loadout'], ['buy', 'Buy gear']], d.gearMode)}${loadout ? kit : buy}${money}
+    <div class="stack"><div class="label">Testing: extra gear</div>
+      ${d.extraGear.map((g, i) => `<div class="item"><span class="grow">${esc(R.parseGear(g).name)}</span><button class="circle" data-act="remove-extra" data-arg="${i}" aria-label="Remove ${esc(g)}">×</button></div>`).join('')}
+      <div class="row">${btn('add-gear', 'Add any gear', 'secondary wide', 'data-arg="draft"')}</div></div>`;
   },
   (d) => {
     const used = [...new Set([d.portrait, ...data.characters.map((c) => c.portrait)].filter(Boolean))];
@@ -229,7 +221,7 @@ const steps = [
   },
 ];
 const summary = (d) => ['Health ' + R.maxHealth(d), 'Wounds 0/' + R.maxWounds(d), 'Stress 2',
-  d.gearMode === 'loadout' ? 'Loadout ' + R.two(d.loadoutRoll) : 'Buying own gear', R.credits(d) + ' cr'].join(' · ');
+  !R.gearRolled(d) ? 'Custom gear' : d.gearMode === 'loadout' ? 'Loadout ' + R.two(d.loadoutRoll - 1) : 'Buying own gear', (R.credits(d) ?? 0) + ' cr'].join(' · ');
 
 function actionBar() {
   const d = data.draft, step = data.step, ok = R.canAdvance(d, step);
@@ -240,7 +232,7 @@ function actionBar() {
   if (step === 3) row = next('Next · Gear');
   if (step === 4) {
     const loadout = d.gearMode === 'loadout';
-    if (!R.gearDone(d)) row = btn('roll-gear', loadout ? 'Roll loadout' : 'Roll credits');
+    if (!R.gearRolled(d)) row = btn('roll-gear', loadout ? 'Roll loadout' : 'Roll credits', R.gearDone(d) ? 'secondary' : 'primary') + (R.gearDone(d) ? next('Next · Finish') : '');
     else { ghost = btn('roll-gear', 'Reroll', 'ghost'); row = next('Next · Finish'); }
   }
   if (step === 5) row = btn('randomize', 'Randomize', 'secondary') + btn('create', 'Create character', 'primary', ok ? '' : 'disabled');
@@ -312,7 +304,46 @@ function doRoll() {
   renderSheet();
   sheet.scrollTop = sheet.scrollHeight;
 }
-sheet.addEventListener('close', () => { ui.roll = null; });
+// ---------- Add gear and skills (any item, any level, no limits) ----------
+const GEAR_TABS = [['weapons', 'Weapons'], ['armor', 'Armor'], ['equipment', 'Gear'], ['trinkets', 'Trinkets'], ['patches', 'Patches']];
+const catalog = {
+  weapons: () => WEAPONS.map((w) => [w.name, w.name, `${R.diceText(w)} · ${w.range} · ${w.cost}`]),
+  armor: () => ARMOR.map(([n, ap, cost]) => [`${n} (AP ${ap})`, n, `AP ${ap} · ${cost}`]),
+  equipment: () => EQUIPMENT.map(([n, cost]) => [n, n, cost]),
+  trinkets: () => R.TRINKETS.map((n, i) => [n, n, R.two(i)]),
+  patches: () => R.PATCHES.map((n, i) => [`Patch: ${n}`, n, R.two(i)]),
+};
+const addTarget = () => active();
+const gearList = () => (ui.add.target === 'draft' ? data.draft.extraGear : active().gear);
+function addRows() {
+  const q = ui.add.query.trim().toLowerCase();
+  const match = (label) => label.toLowerCase().includes(q);
+  if (ui.add.kind === 'gear') {
+    const owned = gearList();
+    return catalog[ui.add.tab]().filter(([, label]) => match(label)).map(([value, label, detail]) => {
+      const n = owned.filter((g) => g === value).length;
+      return `<button class="check" data-act="pick-gear" data-arg="${esc(value)}"><span class="grow">${esc(label)}</span><em>${esc(detail)}${n ? ` · added ×${n}` : ''}</em><span class="box">+</span></button>`;
+    }).join('') || '<p class="small">Nothing matches.</p>';
+  }
+  const have = new Set(addTarget().skills.map((s) => s.name));
+  return Object.entries(SKILLS_BY_TIER).map(([bonus, names]) => {
+    const rows = names.filter(match).map((n) => check('pick-skill', n, n, have.has(n), '+' + bonus)).join('');
+    return rows ? `<div><div class="label">${R.TIER[bonus]} · +${bonus}</div>${rows}</div>` : '';
+  }).join('') || '<p class="small">Nothing matches.</p>';
+}
+function renderAdd() {
+  const top = sheet.scrollTop;
+  sheet.innerHTML = `<div class="stack" style="gap:14px"><div class="row"><h2 class="grow">${ui.add.kind === 'gear' ? 'Add gear' : 'Skills'}</h2>
+    <button class="chip on" data-act="close-roll">Done</button></div>
+    <input class="field" id="search" type="search" placeholder="Search" value="${esc(ui.add.query)}" autocomplete="off">
+    ${ui.add.kind === 'gear' ? segments('add-tab', GEAR_TABS, ui.add.tab) : ''}<div class="stack" id="add-rows">${addRows()}</div></div>`;
+  sheet.scrollTop = top;
+}
+function openAdd(kind, target) {
+  ui.add = { kind, target, tab: 'weapons', query: '' };
+  renderAdd(); sheet.showModal(); sheet.scrollTop = 0;
+}
+sheet.addEventListener('close', () => { ui.roll = null; if (ui.add) { ui.add = null; render(); } });
 // Only a tap on the dimmed area above the panel closes it, not one on the panel's own padding.
 sheet.addEventListener('click', (e) => { if (e.target === sheet && e.clientY < sheet.getBoundingClientRect().top) sheet.close(); });
 
@@ -347,6 +378,16 @@ const actions = {
     renderSheet(); sheet.showModal(); sheet.scrollTop = 0;
   },
   'close-roll': () => sheet.close(),
+  'add-gear': (arg) => openAdd('gear', arg),
+  'add-skills': (arg) => openAdd('skill', arg),
+  'add-tab': (arg) => { ui.add.tab = arg; renderAdd(); sheet.scrollTop = 0; },
+  'pick-gear': (arg) => { gearList().push(arg); save(); renderAdd(); },
+  'pick-skill': (arg) => {
+    const t = addTarget();
+    t.skills = t.skills.some((s) => s.name === arg) ? t.skills.filter((s) => s.name !== arg) : [...t.skills, { name: arg, bonus: R.bonusOf(arg) }];
+    save(); renderAdd();
+  },
+  'remove-extra': (arg) => change(() => data.draft.extraGear.splice(Number(arg), 1)),
   'roll-skill': (arg) => { const s = ui.roll.skills; s.has(arg) ? s.delete(arg) : s.add(arg); renderSheet(); },
   'roll-mode': (arg) => { ui.roll[arg] = !ui.roll[arg]; renderSheet(); },
   'do-roll': () => doRoll(),
@@ -357,10 +398,7 @@ const actions = {
   'roll-gear': () => { ui.popped = true; change(() => R.rollGear(data.draft)); },
   class: (arg) => change(() => R.chooseClass(data.draft, arg)),
   flex: (arg) => change(() => { data.draft.flexStat = arg; }),
-  choice: (arg) => change(() => R.setSkillOption(data.draft, 'skillChoice', arg)),
-  master: (arg) => change(() => R.setSkillOption(data.draft, 'master', arg)),
-  trained: (arg) => change(() => R.toggleTrained(data.draft, arg)),
-  expert: (arg) => change(() => R.toggleExpert(data.draft, arg)),
+  skill: (arg) => change(() => R.toggleSkill(data.draft, arg)),
   'gear-mode': (arg) => change(() => { data.draft.gearMode = arg; }),
   'draft-portrait': (arg) => change(() => {
     const used = [...new Set([data.draft.portrait, ...data.characters.map((c) => c.portrait)].filter(Boolean))];
@@ -390,6 +428,7 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.id === 'search') { ui.add.query = el.value; $('#add-rows').innerHTML = addRows(); }
   if (el.id === 'name') {
     // Update in place so the keyboard stays open.
     data.draft.name = el.value; save();
