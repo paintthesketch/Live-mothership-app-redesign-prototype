@@ -81,6 +81,9 @@ function vital(c, key, label, max, tone, note = '') {
 const actRow = (arg, name, value) =>
   `<button class="act" data-act="open-roll" data-arg="${esc(arg)}"><span class="name">${esc(name)}</span><span class="val">${value}</span><span class="go">Roll</span></button>`;
 
+// Shrink long names so they stay on one line.
+const nameSize = (name) => Math.max(20, Math.min(40, Math.floor(560 / Math.max(name.length, 1))));
+
 const screens = {
   play() {
     const c = active();
@@ -105,7 +108,7 @@ const screens = {
       `<label class="tile"><span>${label}</span><input class="num ${tone}" inputmode="numeric" maxlength="${key === 'credits' ? 6 : 2}" value="${c[key]}" data-vital="${key}" enterkeyhint="done">${max !== null ? `<span class="cap">of ${max}</span>` : ''}</label>`;
     return `<div class="row"><div class="grow"></div><button class="chip" data-act="go" data-arg="characters">Characters</button></div>
     <div class="stack center"><button data-act="pick" data-arg="character" aria-label="Change portrait" style="width:50%">${portrait(c.portrait)}</button>
-      <button data-act="rename"><h1 style="font-size:40px">${esc(c.name)}</h1></button><p class="small">${R.cap(c.characterClass)}</p></div>
+      <input class="nameedit display" data-name value="${esc(c.name)}" style="font-size:${nameSize(c.name)}px" maxlength="40" aria-label="Character name" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><p class="small">${R.cap(c.characterClass)}</p></div>
     <div class="stack"><div class="grid g3">
       ${edit('health', 'Health', c.maxHealth, R.ratioTone(c.health, c.maxHealth))}
       ${edit('wounds', 'Wounds', c.maxWounds, R.woundsTone(c.wounds, c.maxWounds))}
@@ -371,7 +374,6 @@ const actions = {
     if (!c || !confirm(`Delete ${c.name}? This cannot be undone.`)) return;
     change(() => { data.characters = data.characters.filter((x) => x.id !== arg); if (data.activeId === arg) data.activeId = data.characters.at(-1)?.id ?? null; });
   },
-  rename: () => { const name = prompt('Character name', active().name)?.trim(); if (name) change(() => { active().name = name.slice(0, 40); }); },
   'remove-gear': (arg) => { if (confirm(`Remove ${active().gear[arg]}?`)) change(() => active().gear.splice(Number(arg), 1)); },
   'open-roll': (arg) => {
     ui.roll = { kind: kindFrom(arg, active()), skills: new Set(), adv: false, dis: false, result: null, hit: false };
@@ -422,7 +424,7 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
   // Safari keeps a field focused when a button is tapped: commit it first, to the character it belongs to.
-  if (document.activeElement?.dataset.vital) document.activeElement.blur();
+  if (document.activeElement?.matches('[data-vital], [data-name]')) document.activeElement.blur();
   actions[el.dataset.act]?.(el.dataset.arg, el);
 });
 
@@ -436,10 +438,16 @@ document.addEventListener('input', (e) => {
     $('[data-act="create"]').disabled = !R.canAdvance(data.draft, 5);
   }
   if (el.dataset.vital) el.value = el.value.replace(/\D/g, '');
+  // Saved as you type, so nothing is lost if the page closes. An empty field keeps the old name.
+  if (el.hasAttribute('data-name') && active()) {
+    el.style.fontSize = nameSize(el.value) + 'px';
+    if (el.value.trim()) { active().name = el.value.trim(); save(); }
+  }
 });
 document.addEventListener('focusin', (e) => { if (e.target.dataset.vital) { e.target.dataset.old = e.target.value; e.target.value = ''; } });
 document.addEventListener('focusout', (e) => {
   const el = e.target, key = el.dataset.vital;
+  if (el.hasAttribute('data-name') && active()) { el.value = active().name; el.style.fontSize = nameSize(el.value) + 'px'; }
   if (!key || !active()) return;
   if (el.value !== '') { R.setVital(active(), key, Number(el.value)); save(); }
   el.value = active()[key];
@@ -449,7 +457,7 @@ document.addEventListener('focusout', (e) => {
     stress: () => R.ratioTone(c.stress, R.MAX_STRESS, true) }[key];
   if (tone) el.className = `num ${tone()}`;
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target.dataset.vital || e.target.id === 'name')) e.target.blur(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-vital], [data-name], #name')) e.target.blur(); });
 document.addEventListener('submit', (e) => {
   e.preventDefault();
   const item = new FormData(e.target).get('item').trim();
