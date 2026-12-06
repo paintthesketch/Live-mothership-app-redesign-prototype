@@ -1,7 +1,7 @@
-import * as R from './rules.js?v=9';
-import { THEMES } from './themes.js?v=9';
-import { PORTRAITS } from './portraits.js?v=9';
-import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js?v=9';
+import * as R from './rules.js?v=10';
+import { THEMES } from './themes.js?v=10';
+import { PORTRAITS } from './portraits.js?v=10';
+import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js?v=10';
 
 const $ = (s) => document.querySelector(s);
 const screen = $('#screen'), bar = $('#bar'), sheet = $('#sheet');
@@ -67,14 +67,16 @@ const segments = (act, options, current) =>
   `<div class="segments">${options.map(([v, l]) => `<button data-act="${act}" data-arg="${v}" aria-pressed="${v === current}">${l}</button>`).join('')}</div>`;
 const tabs = (act, options, current) =>
   `<div class="tabs" role="tablist">${options.map(([v, l]) => `<button role="tab" data-act="${act}" data-arg="${v}" aria-selected="${v === current}">${l}</button>`).join('')}</div>`;
-const empty = (title) => `${header()}<h1>${title}</h1><div class="card"><h2>No character yet</h2><p class="small">Create a character to start playing.</p>
+const empty = (title) => `<div class="row"><h1 class="grow">${title}</h1>${closeButton()}</div><div class="card"><h2>No character yet</h2><p class="small">Create a character to start playing.</p>
   <div class="row">${btn('new', '+ Create character')}</div></div>`;
 
 // ---------- Screens ----------
-// The character page covers the tab bar. Its header switches Play and Sheet, and closes back to the list.
-const header = (c) => `<header class="topbar">${tabs('go', [['play', 'Play'], ['sheet', 'Sheet']], ui.view)}
-  <button class="circle" data-act="close-character" aria-label="Close">×</button>
-  ${c ? `<div class="compact">${portrait(c.portrait, 'p40')}<span class="display">${esc(c.name)}</span></div>` : ''}</header>`;
+// The character page covers the tab bar. Play and Sheet share this top part, so the tabs stay put when switching.
+const closeButton = () => '<button class="circle closex" data-act="close-character" aria-label="Close">×</button>';
+const hero = (c, picture, name) => `<div class="compact">${portrait(c.portrait, 'p40')}<span class="display">${esc(c.name)}</span></div>
+  <div><div class="hero">${picture}${closeButton()}</div>
+    <div style="margin-top:18px">${name}<p class="sub" style="padding:0 18px">${R.cap(c.characterClass)}</p></div></div>
+  ${tabs('go', [['play', 'Play'], ['sheet', 'Sheet']], ui.view)}`;
 const panicNote = (stress) => `Panic check passes ${Math.max(0, 20 - stress) * 5}%`;
 const vitalMax = (c, key) => ({ health: c.maxHealth, wounds: c.maxWounds, stress: R.MAX_STRESS })[key];
 const vitalTone = (c, key, value) => (key === 'wounds' ? R.woundsTone(value, c.maxWounds) : R.ratioTone(value, vitalMax(c, key), key === 'stress'));
@@ -165,20 +167,20 @@ const actRow = (arg, name, value) =>
   `<button class="act" data-act="open-roll" data-arg="${esc(arg)}"><span class="name">${esc(name)}</span><span class="val">${value}</span><span class="go">Roll</span></button>`;
 
 // Shrink long names so they stay on one line.
-const nameSize = (name) => Math.max(20, Math.min(40, Math.floor(560 / Math.max(name.length, 1))));
+const nameSize = (name) => Math.max(20, Math.min(34, Math.floor(560 / Math.max(name.length, 1))));
 
 const screens = {
   play() {
     const c = active();
     if (!c) return empty('Play');
     const weapons = R.weaponsOf(c);
-    return `${header(c)}
-    <div>${portrait(c.portrait)}<h1 style="margin-top:18px;padding:0 18px">${esc(c.name)}</h1><p class="sub" style="padding:0 18px">${R.cap(c.characterClass)}</p></div>
+    return `${hero(c, portrait(c.portrait), `<h1 style="padding:0 18px">${esc(c.name)}</h1>`)}
     <div class="stack" style="gap:20px">
       ${vital(c, 'health', 'Health')}
       ${vital(c, 'wounds', 'Wounds')}
       ${vital(c, 'stress', 'Stress')}
     </div>
+    <button class="panic" data-act="panic">PANIC</button>
     ${pendingButton(c)}
     <div class="stack"><div class="label">Stat checks</div>${R.STATS.map((s) => actRow('stat:' + s, R.cap(s), c.stats[s])).join('')}</div>
     <div class="stack"><div class="label">Saves</div>${R.SAVES.map((s) => actRow('save:' + s, R.cap(s), c.saves[s])).join('')}${actRow('panic', 'Panic', 'd20')}</div>
@@ -190,9 +192,8 @@ const screens = {
     if (!c) return empty('Sheet');
     const edit = (key, label, max, tone = '', value = c[key]) =>
       `<label class="tile"><span>${label}</span><input class="num ${tone}" inputmode="numeric" maxlength="${key === 'credits' ? 6 : 2}" value="${value}" data-vital="${key}" enterkeyhint="done">${max !== null ? `<span class="cap">of ${max}</span>` : ''}</label>`;
-    return `${header(c)}
-    <div class="stack center"><button data-act="pick" data-arg="character" aria-label="Change portrait" style="width:50%">${portrait(c.portrait)}</button>
-      <input class="nameedit display" data-name value="${esc(c.name)}" style="font-size:${nameSize(c.name)}px" maxlength="40" aria-label="Character name" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done"><p class="small">${R.cap(c.characterClass)}</p></div>
+    return `${hero(c, `<button data-act="pick" data-arg="character" aria-label="Change portrait" style="display:block;width:100%">${portrait(c.portrait)}</button>`,
+      `<input class="nameedit display" data-name value="${esc(c.name)}" style="font-size:${nameSize(c.name)}px" maxlength="40" aria-label="Character name" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done">`)}
     <div class="stack"><div class="grid g3">
       ${edit('health', 'Health', c.maxHealth, R.ratioTone(c.health, c.maxHealth))}
       ${edit('wounds', 'Wounds', c.maxWounds, R.woundsTone(c.wounds, c.maxWounds))}
@@ -344,10 +345,8 @@ function render() {
   const flow = ui.view === 'create' || ui.view === 'picker' || ui.view === 'done';
   screen.className = ui.view === 'create' ? 'flow' : '';
   screen.innerHTML = screens[ui.view]();
-  const panic = ui.view === 'play' && !!active();
-  screen.classList.toggle('with-panic', panic);
-  bar.innerHTML = ui.view === 'create' ? actionBar() : flow ? '' : ui.view === 'play' || ui.view === 'sheet' ? (panic ? '<button class="panic" data-act="panic">PANIC</button>' : '') : tabBar();
-  window.scrollTo(0, page === lastPage ? y : 0);
+  bar.innerHTML = ui.view === 'create' ? actionBar() : flow ? '' : ui.view === 'play' || ui.view === 'sheet' ? '' : tabBar();
+  window.scrollTo(0, page === lastPage || ['play sheet', 'sheet play'].includes(`${lastPage} ${page}`) ? y : 0);
   if ($('.carousel')) $('.carousel').scrollLeft = x;
   lastPage = page;
   ui.popped = false;
@@ -431,10 +430,10 @@ function openWound() {
   sheet.scrollTop = 0;
 }
 
-// The small portrait and name show under the header once the big name has scrolled behind it.
+// The small portrait and name stick to the top once the big name has scrolled out of view.
 function onScroll() {
   const bar = $('.compact'), name = $('#screen h1, #screen .nameedit');
-  if (bar && name) bar.classList.toggle('show', name.getBoundingClientRect().bottom <= $('.topbar').getBoundingClientRect().bottom);
+  if (bar && name) bar.classList.toggle('show', name.getBoundingClientRect().bottom <= 0);
 }
 window.addEventListener('scroll', onScroll, { passive: true });
 

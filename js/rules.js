@@ -1,8 +1,8 @@
 // Game rules, ported from the Swift models. No DOM here so it can be tested in Node.
 // Skills, gear and loadouts follow the Player's Survival Guide v1.2. Testing build: skills have no quotas or prerequisites.
 
-import { WEAPONS, WEAPON_ALIASES, LOADOUTS, SKILLS_BY_TIER } from './gear.js?v=9';
-import { TRINKETS, PATCHES } from './tables.js?v=9';
+import { WEAPONS, WEAPON_ALIASES, LOADOUTS, SKILLS_BY_TIER } from './gear.js?v=10';
+import { TRINKETS, PATCHES } from './tables.js?v=10';
 
 export const STATS = ['strength', 'speed', 'intellect', 'combat'];
 export const SAVES = ['sanity', 'fear', 'body'];
