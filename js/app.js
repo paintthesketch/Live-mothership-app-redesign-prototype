@@ -1,7 +1,7 @@
-import * as R from './rules.js?v=10';
-import { THEMES } from './themes.js?v=10';
-import { PORTRAITS } from './portraits.js?v=10';
-import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js?v=10';
+import * as R from './rules.js?v=11';
+import { THEMES } from './themes.js?v=11';
+import { PORTRAITS } from './portraits.js?v=11';
+import { ARMOR, WEAPONS, EQUIPMENT, SKILLS_BY_TIER } from './gear.js?v=11';
 
 const $ = (s) => document.querySelector(s);
 const screen = $('#screen'), bar = $('#bar'), sheet = $('#sheet');
@@ -73,7 +73,7 @@ const empty = (title) => `<div class="row"><h1 class="grow">${title}</h1>${close
 // ---------- Screens ----------
 // The character page covers the tab bar. Play and Sheet share this top part, so the tabs stay put when switching.
 const closeButton = () => '<button class="circle closex" data-act="close-character" aria-label="Close">×</button>';
-const hero = (c, picture, name) => `<div class="compact">${portrait(c.portrait, 'p40')}<span class="display">${esc(c.name)}</span></div>
+const hero = (c, picture, name) => `<div class="compact">${portrait(c.portrait, 'p40')}<span class="display">${esc(c.name)}</span>${closeButton()}</div>
   <div><div class="hero">${picture}${closeButton()}</div>
     <div style="margin-top:18px">${name}<p class="sub" style="padding:0 18px">${R.cap(c.characterClass)}</p></div></div>
   ${tabs('go', [['play', 'Play'], ['sheet', 'Sheet']], ui.view)}`;
